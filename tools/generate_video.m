@@ -241,13 +241,13 @@ int main(int argc, char *argv[]) {
                 CGFloat bW = 230;
                 CGFloat bH = 52;
                 
-                // Badge 1: < 2.5 MB RAM
+                // Badge 1: Menu Bar App
                 drawRoundedRect(ctx, CGRectMake(WIDTH/2 - 380, bY, bW, bH), 26, [NSColor colorWithCalibratedRed:0.08 green:0.22 blue:0.14 alpha:0.8 * alpha], [NSColor colorWithCalibratedRed:0.18 green:0.80 blue:0.44 alpha:0.8 * alpha], 1.5);
-                drawText(@"⚡ < 2.5 MB RAM", WIDTH/2 - 340, bY + 14, [NSFont systemFontOfSize:19 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.28 green:0.95 blue:0.55 alpha:alpha]);
+                drawText(@"⌨ Menu Bar App", WIDTH/2 - 340, bY + 14, [NSFont systemFontOfSize:19 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.28 green:0.95 blue:0.55 alpha:alpha]);
                 
-                // Badge 2: 0.0% Idle CPU
+                // Badge 2: Click Ripples
                 drawRoundedRect(ctx, CGRectMake(WIDTH/2 - 115, bY, bW, bH), 26, [NSColor colorWithCalibratedRed:0.08 green:0.18 blue:0.32 alpha:0.8 * alpha], [NSColor colorWithCalibratedRed:0.18 green:0.65 blue:1.0 alpha:0.8 * alpha], 1.5);
-                drawText(@"🎯 0.0% Idle CPU", WIDTH/2 - 80, bY + 14, [NSFont systemFontOfSize:19 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.35 green:0.80 blue:1.0 alpha:alpha]);
+                drawText(@"🎯 Click Ripples", WIDTH/2 - 80, bY + 14, [NSFont systemFontOfSize:19 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.35 green:0.80 blue:1.0 alpha:alpha]);
                 
                 // Badge 3: 100% Native CoreAudio
                 drawRoundedRect(ctx, CGRectMake(WIDTH/2 + 150, bY, bW + 35, bH), 26, [NSColor colorWithCalibratedRed:0.20 green:0.10 blue:0.32 alpha:0.8 * alpha], [NSColor colorWithCalibratedRed:0.70 green:0.35 blue:0.95 alpha:0.8 * alpha], 1.5);
@@ -259,7 +259,7 @@ int main(int argc, char *argv[]) {
             else if (time < 9.0) {
                 // Top Tag
                 drawRoundedRect(ctx, CGRectMake(WIDTH/2 - 275, 45, 550, 44), 22, [NSColor colorWithCalibratedRed:0.1 green:0.15 blue:0.25 alpha:0.85], [NSColor colorWithCalibratedRed:0.0 green:0.6 blue:1.0 alpha:0.5], 1.5);
-                drawText(@"🎙️ Holy Panda (Studio Tactile) · Ultra-Low Latency (<2ms)", WIDTH/2 - 245, 57, [NSFont systemFontOfSize:17 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.3 green:0.85 blue:1.0 alpha:1.0]);
+                drawText(@"🎙️ Holy Panda (Studio Tactile)", WIDTH/2 - 245, 57, [NSFont systemFontOfSize:17 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.3 green:0.85 blue:1.0 alpha:1.0]);
                 
                 // Editor Window
                 CGRect winRect = CGRectMake(240, 120, 1440, 780);
@@ -324,7 +324,7 @@ int main(int argc, char *argv[]) {
                 // Bottom Live Flow Bar
                 drawRoundedRect(ctx, CGRectMake(270, 830, 1380, 50), 12, [NSColor colorWithCalibratedWhite:0.08 alpha:0.9], nil, 0);
                 drawText(@"⚡ 1,248 clacks · 112 WPM", 300, 843, [NSFont systemFontOfSize:18 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.25 green:0.85 blue:0.5 alpha:1.0]);
-                drawText(@"Spatial Headphone Panning: Active  |  CoreAudio Node Pool: 24 Voices", 920, 845, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.6 alpha:1.0]);
+                drawText(@"Spatial Headphone Panning: Active  |  AVAudioEngine Playback", 920, 845, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.6 alpha:1.0]);
             }
             // =========================================================
             // SCENE 3: SWITCH PROFILES SHOWCASE (9.0s - 14.5s)
@@ -456,12 +456,12 @@ int main(int argc, char *argv[]) {
                 // 3. Trackpad Haptics
                 drawRoundedRect(ctx, CGRectMake(260, 305, gW, gH), 16, [NSColor colorWithCalibratedRed:0.12 green:0.15 blue:0.22 alpha:0.9], [NSColor colorWithCalibratedWhite:0.25 alpha:1.0], 1.0);
                 drawText(@"📳 MacBook Trackpad Haptics (Force Touch)", 290, 330, [NSFont systemFontOfSize:20 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.3 green:0.8 blue:1.0 alpha:1.0]);
-                drawText(@"Microsecond mechanical deck resonance under your palms as you type or click.", 290, 365, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.7 alpha:1.0]);
+                drawText(@"Optional haptic feedback on compatible Force Touch trackpads.", 290, 365, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.7 alpha:1.0]);
                 
                 // 4. App-Specific Auto-Switching
                 drawRoundedRect(ctx, CGRectMake(980, 305, gW, gH), 16, [NSColor colorWithCalibratedRed:0.12 green:0.15 blue:0.22 alpha:0.9], [NSColor colorWithCalibratedWhite:0.25 alpha:1.0], 1.0);
                 drawText(@"🎯 App-Specific Switch Auto-Switching", 1010, 330, [NSFont systemFontOfSize:20 weight:NSFontWeightBold], [NSColor colorWithCalibratedRed:0.3 green:0.8 blue:1.0 alpha:1.0]);
-                drawText(@"Auto-switches profiles for Xcode, Terminal, Obsidian, Slack, & Safari.", 1010, 365, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.7 alpha:1.0]);
+                drawText(@"Switches sound profiles when a configured app moves to the foreground.", 1010, 365, [NSFont systemFontOfSize:15 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.7 alpha:1.0]);
                 
                 // Terminal / CLI Section
                 CGRect termRect = CGRectMake(360, 485, 1200, 320);
@@ -472,7 +472,7 @@ int main(int argc, char *argv[]) {
                 drawText(@"$ brew tap jojoyboy/clackity", 400, 560, [NSFont monospacedSystemFontOfSize:23 weight:NSFontWeightRegular], [NSColor colorWithCalibratedRed:0.3 green:0.85 blue:1.0 alpha:1.0]);
                 drawText(@"$ brew install --cask clackity", 400, 605, [NSFont monospacedSystemFontOfSize:23 weight:NSFontWeightRegular], [NSColor colorWithCalibratedRed:0.3 green:0.85 blue:1.0 alpha:1.0]);
                 drawText(@"==> Successfully installed Clackity into /Applications", 400, 650, [NSFont monospacedSystemFontOfSize:20 weight:NSFontWeightRegular], [NSColor colorWithCalibratedRed:0.3 green:0.95 blue:0.5 alpha:1.0]);
-                drawText(@"$ clack switch \"Holy Panda\"  # Control via terminal & Raycast", 400, 695, [NSFont monospacedSystemFontOfSize:23 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.9 alpha:1.0]);
+                drawText(@"$ clack switch \"Holy Panda\"", 400, 695, [NSFont monospacedSystemFontOfSize:23 weight:NSFontWeightRegular], [NSColor colorWithCalibratedWhite:0.9 alpha:1.0]);
                 drawText(@"⚡ Switched Clackity profile to: Holy Panda", 400, 740, [NSFont monospacedSystemFontOfSize:20 weight:NSFontWeightRegular], [NSColor colorWithCalibratedRed:0.3 green:0.95 blue:0.5 alpha:1.0]);
                 
                 // Footer
