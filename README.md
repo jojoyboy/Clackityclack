@@ -33,6 +33,8 @@ To update a Homebrew installation, run `brew upgrade --cask clackity`.
 
 Download [Clackity-Installer.pkg](https://github.com/jojoyboy/Clackityclack/releases/latest/download/Clackity-Installer.pkg) or [Clackity-macOS.zip](https://github.com/jojoyboy/Clackityclack/releases/latest/download/Clackity-macOS.zip). Open the package to install, or unzip it and move Clackity to Applications. Launch Clackity and grant [Accessibility permission](#macos-accessibility-permission).
 
+The [v1.0.6 release](https://github.com/jojoyboy/Clackityclack/releases/tag/v1.0.6) downloads are approximately 1.25 MB for the installer and 1.28 MB for the ZIP.
+
 If macOS blocks the downloaded app or installer, see [Apple's Gatekeeper instructions](https://support.apple.com/en-us/102445).
 
 ## Features
