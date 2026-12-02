@@ -7,6 +7,8 @@
 #import "UpdateManager.h"
 #import "SettingsWindowController.h"
 #import "CommunitySoundPacks.h"
+#import "AudioDeviceManager.h"
+#import "MediaPlaybackMonitor.h"
 #import <ServiceManagement/ServiceManagement.h>
 
 @interface MenuBarController () {
@@ -49,6 +51,8 @@
     _statusItem.button.image = icon;
     _statusItem.button.imagePosition = NSImageOnly;
     _statusItem.button.toolTip = @"Clackity - Keyboard Acoustics";
+    [_statusItem.button setAccessibilityLabel:NSLocalizedString(@"Clackity Mechanical Keyboard Sounds", @"Menu bar icon accessibility label")];
+    [_statusItem.button setAccessibilityHelp:NSLocalizedString(@"Opens Clackity quick controls and soundpack selector", @"Menu bar icon accessibility help")];
     
     _menu = [[NSMenu alloc] initWithTitle:@"Clackity"];
     _menu.delegate = self;
@@ -120,11 +124,20 @@
                                                                 attributes:@{NSFontAttributeName: [NSFont boldSystemFontOfSize:13]}];
     [_menu addItem:titleItem];
     
-    // 2. Status / Meeting / Gaming Mode Indicator
+    // 2. Status / Cleaning / Headphone / Music / Meeting / Gaming Mode Indicator
+    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
     if (hasAccess) {
-        if (audio.isGamingMuted) {
+        if (delegate.cleaningModeEnabled) {
+            NSMenuItem *cleanNotice = [[NSMenuItem alloc] initWithTitle:@"🧼 Keyboard Cleaning Mode (Keys Locked)" action:nil keyEquivalent:@""];
+            cleanNotice.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"🧼 Keyboard Cleaning Mode Active", @"Menu status cleaning mode")
+                                                                           attributes:@{
+                NSForegroundColorAttributeName: [NSColor systemTealColor],
+                NSFontAttributeName: [NSFont boldSystemFontOfSize:11]
+            }];
+            [_menu addItem:cleanNotice];
+        } else if (audio.isGamingMuted) {
             NSMenuItem *gameNotice = [[NSMenuItem alloc] initWithTitle:@"🎮 Gaming Mode Active (Silenced)" action:nil keyEquivalent:@""];
-            gameNotice.attributedTitle = [[NSAttributedString alloc] initWithString:@"🎮 Gaming Mode Active (Silenced)"
+            gameNotice.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"🎮 Gaming Mode Active (Silenced)", @"Menu status gaming mode")
                                                                          attributes:@{
                 NSForegroundColorAttributeName: [NSColor systemPurpleColor],
                 NSFontAttributeName: [NSFont boldSystemFontOfSize:11]
@@ -132,15 +145,32 @@
             [_menu addItem:gameNotice];
         } else if (audio.isMeetingMuted) {
             NSMenuItem *muteNotice = [[NSMenuItem alloc] initWithTitle:@"🔇 Muted (Meeting in Foreground)" action:nil keyEquivalent:@""];
-            muteNotice.attributedTitle = [[NSAttributedString alloc] initWithString:@"🔇 Muted (Meeting Active)"
+            muteNotice.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"🔇 Muted (Meeting Active)", @"Menu status meeting muted")
                                                                          attributes:@{
                 NSForegroundColorAttributeName: [NSColor systemOrangeColor],
                 NSFontAttributeName: [NSFont boldSystemFontOfSize:11]
             }];
             [_menu addItem:muteNotice];
-        } else if (audio.masterVolume <= 0.001f) {
+        } else if (audio.isMusicMuted) {
+            NSString *mediaName = [MediaPlaybackMonitor sharedMonitor].activeMediaAppName ?: @"Media";
+            NSMenuItem *musicNotice = [[NSMenuItem alloc] initWithTitle:@"🎵 Muted (Music Playing)" action:nil keyEquivalent:@""];
+            musicNotice.attributedTitle = [[NSAttributedString alloc] initWithString:[NSString stringWithFormat:NSLocalizedString(@"🎵 Muted (%@ Playing)", @"Menu status music muted"), mediaName]
+                                                                          attributes:@{
+                NSForegroundColorAttributeName: [NSColor systemIndigoColor],
+                NSFontAttributeName: [NSFont boldSystemFontOfSize:11]
+            }];
+            [_menu addItem:musicNotice];
+        } else if (audio.isHeadphoneMuted) {
+            NSMenuItem *hpNotice = [[NSMenuItem alloc] initWithTitle:@"🎧 Muted (No Headphones)" action:nil keyEquivalent:@""];
+            hpNotice.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"🎧 Muted (Headphone-Only Mode)", @"Menu status headphone filter")
+                                                                       attributes:@{
+                NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
+                NSFontAttributeName: [NSFont boldSystemFontOfSize:11]
+            }];
+            [_menu addItem:hpNotice];
+        } else if (audio.masterVolume <= 0.001f || !audio.keySoundsEnabled) {
             NSMenuItem *muteNotice = [[NSMenuItem alloc] initWithTitle:@"🔇 Typing Sounds Muted" action:nil keyEquivalent:@""];
-            muteNotice.attributedTitle = [[NSAttributedString alloc] initWithString:@"🔇 Audio Muted"
+            muteNotice.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"🔇 Audio Muted", @"Menu status muted")
                                                                          attributes:@{
                 NSForegroundColorAttributeName: [NSColor secondaryLabelColor],
                 NSFontAttributeName: [NSFont systemFontOfSize:11]
@@ -148,7 +178,7 @@
             [_menu addItem:muteNotice];
         } else {
             NSMenuItem *status = [[NSMenuItem alloc] initWithTitle:@"● Ready & Listening" action:nil keyEquivalent:@""];
-            status.attributedTitle = [[NSAttributedString alloc] initWithString:@"● Ready & Listening"
+            status.attributedTitle = [[NSAttributedString alloc] initWithString:NSLocalizedString(@"● Ready & Listening", @"Menu status ready")
                                                                      attributes:@{NSForegroundColorAttributeName: [NSColor systemGreenColor],
                                                                                   NSFontAttributeName: [NSFont systemFontOfSize:11]}];
             [_menu addItem:status];
@@ -185,8 +215,8 @@
     NSMenuItem *profileSubmenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Switch: %@", currentProfileName] action:nil keyEquivalent:@""];
     NSMenu *profileMenu = [[NSMenu alloc] initWithTitle:@"Switch Profiles"];
     
-    // 1. Studio Mechanical Switch Recordings (Top Priority Authentic Hardware)
-    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].customPacks;
+    // 1. Studio Mechanical Switch Recordings (Keyboard Packs)
+    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].keyboardPacks;
     if (customPacks.count > 0) {
         NSMenuItem *customHeader = [[NSMenuItem alloc] initWithTitle:@"STUDIO MECHANICAL SWITCHES (AUTHENTIC)" action:nil keyEquivalent:@""];
         customHeader.enabled = NO;
@@ -264,6 +294,60 @@
     
     profileSubmenuItem.submenu = profileMenu;
     [_menu addItem:profileSubmenuItem];
+
+    // 3.5 Mouse Sound Submenu (Independent Mouse Packs & Synthesized Profiles)
+    NSString *currentMouseName = audio.customMousePack ? [NSString stringWithFormat:@"🖱️ %@", audio.customMousePack.name] : [SoundSynthesizer nameForMouseProfile:audio.currentMouseProfile];
+    NSMenuItem *mouseSubmenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Mouse: %@", currentMouseName] action:nil keyEquivalent:@""];
+    NSMenu *mouseMenu = [[NSMenu alloc] initWithTitle:@"Mouse Sound"];
+    NSArray<CustomSoundPack *> *mousePacks = [SoundPackManager sharedManager].mousePacks;
+    if (mousePacks.count > 0) {
+        for (CustomSoundPack *mPack in mousePacks) {
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"🖱️ %@", mPack.name]
+                                                          action:@selector(selectCustomMousePack:)
+                                                   keyEquivalent:@""];
+            item.target = self;
+            item.representedObject = mPack;
+            item.state = (audio.customMousePack == mPack) ? NSControlStateValueOn : NSControlStateValueOff;
+            [mouseMenu addItem:item];
+        }
+        [mouseMenu addItem:[NSMenuItem separatorItem]];
+    }
+    for (NSNumber *num in [SoundSynthesizer allMouseProfiles]) {
+        ClackityMouseProfile prof = (ClackityMouseProfile)num.integerValue;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[SoundSynthesizer nameForMouseProfile:prof]
+                                                      action:@selector(selectMouseProfile:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.tag = prof;
+        item.state = (audio.customMousePack == nil && audio.currentMouseProfile == prof) ? NSControlStateValueOn : NSControlStateValueOff;
+        [mouseMenu addItem:item];
+    }
+    mouseSubmenuItem.submenu = mouseMenu;
+    [_menu addItem:mouseSubmenuItem];
+
+    // 3.6 Audio Output Device Submenu
+    AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
+    NSString *outLabel = adm.selectedDeviceUID.length > 0 ? adm.activeDeviceName : [NSString stringWithFormat:@"System Default (%@)", adm.activeDeviceName ?: @"Auto"];
+    NSMenuItem *outSubmenuItem = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Output: %@", outLabel] action:nil keyEquivalent:@""];
+    NSMenu *outMenu = [[NSMenu alloc] initWithTitle:@"Audio Output"];
+    NSMenuItem *sysDefaultItem = [[NSMenuItem alloc] initWithTitle:@"System Default" action:@selector(selectOutputDevice:) keyEquivalent:@""];
+    sysDefaultItem.target = self;
+    sysDefaultItem.representedObject = @"";
+    sysDefaultItem.state = (adm.selectedDeviceUID.length == 0) ? NSControlStateValueOn : NSControlStateValueOff;
+    [outMenu addItem:sysDefaultItem];
+    [outMenu addItem:[NSMenuItem separatorItem]];
+    for (AudioOutputDeviceInfo *dev in adm.availableOutputDevices) {
+        NSString *prefix = dev.isHeadphones ? @"🎧 " : @"🔊 ";
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[prefix stringByAppendingString:dev.name]
+                                                      action:@selector(selectOutputDevice:)
+                                               keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = dev.uid;
+        item.state = [adm.selectedDeviceUID isEqualToString:dev.uid] ? NSControlStateValueOn : NSControlStateValueOff;
+        [outMenu addItem:item];
+    }
+    outSubmenuItem.submenu = outMenu;
+    [_menu addItem:outSubmenuItem];
     
     // 4. Quick Volume Submenu
     int volPercent = (int)roundf(audio.masterVolume * 100);
@@ -291,21 +375,44 @@
     volSubmenuItem.submenu = volMenu;
     [_menu addItem:volSubmenuItem];
     
-    // 5. Quick Mute Audio & Gaming Mode Toggles
-    NSMenuItem *muteItem = [[NSMenuItem alloc] initWithTitle:@"Mute Audio (⌘⇧\\)"
+    // 5. Quick Mute, Headphone-Only, Music Aware, Gaming, & Cleaning Mode Toggles
+    InputMonitor *im = [InputMonitor sharedMonitor];
+    NSString *muteSc = [InputMonitor displayStringForKeyCode:im.muteShortcutKeyCode modifiers:im.muteShortcutModifiers];
+    NSString *muteTitle = (im.muteShortcutKeyCode >= 0) ? [NSString stringWithFormat:@"Mute Audio (%@)", muteSc] : @"Mute Audio";
+    NSMenuItem *muteItem = [[NSMenuItem alloc] initWithTitle:muteTitle
                                                       action:@selector(toggleMuteAudio:)
                                                keyEquivalent:@""];
     muteItem.target = self;
-    muteItem.state = (audio.masterVolume <= 0.001f || audio.isMeetingMuted || audio.isGamingMuted) ? NSControlStateValueOn : NSControlStateValueOff;
+    muteItem.state = (!audio.keySoundsEnabled || audio.masterVolume <= 0.001f || audio.isMeetingMuted || audio.isGamingMuted) ? NSControlStateValueOn : NSControlStateValueOff;
     [_menu addItem:muteItem];
-    
-    AppDelegate *delegate = (AppDelegate *)[NSApp delegate];
-    NSMenuItem *gamingItem = [[NSMenuItem alloc] initWithTitle:@"🎮 Gaming Mode (Mute All)"
+
+    NSMenuItem *hpItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"🎧 Headphone-Only Mode", @"Menu item headphone only")
+                                                    action:@selector(toggleHeadphoneOnly:)
+                                             keyEquivalent:@""];
+    hpItem.target = self;
+    hpItem.state = adm.headphoneOnlyModeEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [_menu addItem:hpItem];
+
+    NSMenuItem *musicItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"🎵 Music Aware Auto-Mute", @"Menu item music aware")
+                                                       action:@selector(toggleMusicAware:)
+                                                keyEquivalent:@""];
+    musicItem.target = self;
+    musicItem.state = [MediaPlaybackMonitor sharedMonitor].musicAwareEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [_menu addItem:musicItem];
+
+    NSMenuItem *gamingItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"🎮 Gaming Mode (Mute All)", @"Menu item gaming mode")
                                                         action:@selector(toggleGamingMode:)
                                                  keyEquivalent:@"g"];
     gamingItem.target = self;
     gamingItem.state = delegate.manualGamingModeEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     [_menu addItem:gamingItem];
+
+    NSMenuItem *cleanItem = [[NSMenuItem alloc] initWithTitle:NSLocalizedString(@"🧼 Keyboard Cleaning Mode", @"Menu item cleaning mode")
+                                                       action:@selector(toggleCleaningMode:)
+                                                keyEquivalent:@""];
+    cleanItem.target = self;
+    cleanItem.state = delegate.cleaningModeEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    [_menu addItem:cleanItem];
     
     [_menu addItem:[NSMenuItem separatorItem]];
     
@@ -377,6 +484,48 @@
     del.manualGamingModeEnabled = !del.manualGamingModeEnabled;
     [[NSUserDefaults standardUserDefaults] setBool:del.manualGamingModeEnabled forKey:@"manualGamingMode"];
     [del refreshGamingModeForApp:nil];
+    [self rebuildMenu];
+}
+
+- (void)selectMouseProfile:(NSMenuItem *)sender {
+    AudioEngine *audio = [AudioEngine sharedEngine];
+    audio.customMousePack = nil;
+    audio.currentMouseProfile = (ClackityMouseProfile)sender.tag;
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"selectedMousePack"];
+    [self rebuildMenu];
+    [audio playMouseClick:NO isUp:NO];
+}
+
+- (void)selectCustomMousePack:(NSMenuItem *)sender {
+    CustomSoundPack *pack = sender.representedObject;
+    AudioEngine *audio = [AudioEngine sharedEngine];
+    audio.customMousePack = pack;
+    [[NSUserDefaults standardUserDefaults] setObject:pack.name forKey:@"selectedMousePack"];
+    [self rebuildMenu];
+    [audio playMouseClick:NO isUp:NO];
+}
+
+- (void)selectOutputDevice:(NSMenuItem *)sender {
+    NSString *uid = sender.representedObject;
+    [AudioDeviceManager sharedManager].selectedDeviceUID = (uid.length > 0) ? uid : nil;
+    [self rebuildMenu];
+}
+
+- (void)toggleHeadphoneOnly:(id)sender {
+    AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
+    adm.headphoneOnlyModeEnabled = !adm.headphoneOnlyModeEnabled;
+    [self rebuildMenu];
+}
+
+- (void)toggleMusicAware:(id)sender {
+    MediaPlaybackMonitor *mm = [MediaPlaybackMonitor sharedMonitor];
+    mm.musicAwareEnabled = !mm.musicAwareEnabled;
+    [self rebuildMenu];
+}
+
+- (void)toggleCleaningMode:(id)sender {
+    AppDelegate *del = (AppDelegate *)[NSApp delegate];
+    [del setCleaningModeEnabled:!del.cleaningModeEnabled];
     [self rebuildMenu];
 }
 

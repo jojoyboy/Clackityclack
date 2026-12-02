@@ -1,6 +1,6 @@
 CC = clang
 CFLAGS = -fobjc-arc -O2 -Wall -Wno-deprecated-declarations -mmacosx-version-min=13.0 -arch arm64 -arch x86_64
-FRAMEWORKS = -framework Cocoa -framework AVFoundation -framework AudioToolbox -framework QuartzCore -framework ApplicationServices -framework ServiceManagement -framework Carbon -framework UniformTypeIdentifiers -framework IOKit
+FRAMEWORKS = -framework Cocoa -framework AVFoundation -framework AudioToolbox -framework CoreAudio -framework QuartzCore -framework ApplicationServices -framework ServiceManagement -framework Carbon -framework UniformTypeIdentifiers -framework IOKit
 
 APP_NAME = Clackity
 VERSION := $(shell /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Resources/Info.plist)
@@ -13,6 +13,10 @@ RESOURCES_DIR = $(CONTENTS_DIR)/Resources
 SRCS = src/main.m \
        src/AppDelegate.m \
        src/AudioEngine.m \
+       src/AudioDeviceManager.m \
+       src/MediaPlaybackMonitor.m \
+       src/CleaningModeOverlay.m \
+       src/CLIServer.m \
        src/SoundSynthesizer.m \
        src/SoundPackManager.m \
        src/CommunitySoundPacks.m \
@@ -56,9 +60,11 @@ $(APP_BUNDLE): $(OBJS) Resources/Info.plist
 	@cp Resources/MenuBarIcon*.png $(RESOURCES_DIR)/
 	@cp -R Resources/SoundPacks $(RESOURCES_DIR)/ 2>/dev/null || true
 	@cp -R Resources/Previews $(RESOURCES_DIR)/ 2>/dev/null || true
+	@cp -R Resources/*.lproj $(RESOURCES_DIR)/ 2>/dev/null || true
 	@cp Resources/community_soundpacks.json $(RESOURCES_DIR)/ 2>/dev/null || true
-	@cp tools/clack $(MACOS_DIR)/clack && chmod +x $(MACOS_DIR)/clack
-	@cp tools/clack $(RESOURCES_DIR)/clack && chmod +x $(RESOURCES_DIR)/clack
+	@echo "==> Compiling native universal clack CLI..."
+	@$(CC) -O2 -Wall -mmacosx-version-min=13.0 -arch arm64 -arch x86_64 tools/clack.c -o $(MACOS_DIR)/clack
+	@cp $(MACOS_DIR)/clack $(RESOURCES_DIR)/clack && chmod +x $(MACOS_DIR)/clack $(RESOURCES_DIR)/clack
 	@echo "==> Applying persistent identifier code signature..."
 	@codesign -s - --force --deep --identifier "com.jojoyboy.Clackity" -r='designated => identifier "com.jojoyboy.Clackity"' $(APP_BUNDLE)
 	@/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -u $(APP_BUNDLE) 2>/dev/null || true

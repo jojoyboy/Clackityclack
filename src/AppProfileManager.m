@@ -256,8 +256,8 @@ static NSString * const kPrefGlobalDefaultSwitch = @"globalDefaultSwitch";
     AudioEngine *audio = [AudioEngine sharedEngine];
     BOOL matched = NO;
     
-    // 1. Search custom studio packs
-    for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
+    // 1. Search custom studio keyboard packs
+    for (CustomSoundPack *pack in [SoundPackManager sharedManager].keyboardPacks) {
         if ([pack.name localizedCaseInsensitiveContainsString:name]) {
             if (audio.customPack != pack) {
                 audio.customPack = pack;
@@ -303,8 +303,8 @@ static NSString * const kPrefGlobalDefaultSwitch = @"globalDefaultSwitch";
 - (NSArray<NSString *> *)allAvailableSwitchNames {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
     
-    // Studio Sound Packs
-    for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
+    // Studio Keyboard Sound Packs
+    for (CustomSoundPack *pack in [SoundPackManager sharedManager].keyboardPacks) {
         [names addObject:pack.name];
     }
     

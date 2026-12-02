@@ -3,28 +3,35 @@
 #import <Carbon/Carbon.h>
 #import <mach/mach_time.h>
 
+static NSString * const kPrefMuteKeyCode = @"muteShortcutKeyCode";
+static NSString * const kPrefMuteModifiers = @"muteShortcutModifiers";
+static NSString * const kPrefCleanKeyCode = @"cleaningShortcutKeyCode";
+static NSString * const kPrefCleanModifiers = @"cleaningShortcutModifiers";
+
 @interface InputMonitor () {
 @public
     CFMachPortRef _eventTap;
     CFRunLoopSourceRef _runLoopSource;
     CGEventFlags _previousFlags;
+    uint64_t _escapeTapTimestamps[3];
+    int _escapeTapCount;
+    mach_timebase_info_data_t _tbInfo;
 }
-- (void)handleEvent:(CGEventRef)event type:(CGEventType)type;
+- (BOOL)handleEvent:(CGEventRef)event type:(CGEventType)type;
 @end
 
 static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *refcon) {
     InputMonitor *self = (__bridge InputMonitor *)refcon;
-    
-    // Handle tap disabled by system timeout
+
     if (type == kCGEventTapDisabledByTimeout || type == kCGEventTapDisabledByUserInput) {
         if (self->_eventTap) {
             CGEventTapEnable(self->_eventTap, true);
         }
         return event;
     }
-    
-    [self handleEvent:event type:type];
-    return event;
+
+    BOOL shouldConsume = [self handleEvent:event type:type];
+    return shouldConsume ? NULL : event;
 }
 
 @implementation InputMonitor
@@ -41,10 +48,101 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
 - (instancetype)init {
     self = [super init];
     if (self) {
+        mach_timebase_info(&_tbInfo);
         _secureInputProtectionEnabled = YES;
         _forceClickSoundEnabled = YES;
+
+        NSUserDefaults *defs = [NSUserDefaults standardUserDefaults];
+        NSUInteger defaultMuteMods = NSEventModifierFlagCommand | NSEventModifierFlagShift;
+        NSUInteger defaultCleanMods = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption;
+        [defs registerDefaults:@{
+            kPrefMuteKeyCode: @(42), // '\'
+            kPrefMuteModifiers: @(defaultMuteMods),
+            kPrefCleanKeyCode: @(40), // 'K'
+            kPrefCleanModifiers: @(defaultCleanMods),
+            @"ignoreKeyRepeats": @YES
+        }];
+
+        _ignoreKeyRepeatsEnabled = [defs boolForKey:@"ignoreKeyRepeats"];
+        _muteShortcutKeyCode = [defs integerForKey:kPrefMuteKeyCode];
+        _muteShortcutModifiers = (NSUInteger)[defs integerForKey:kPrefMuteModifiers];
+        _cleaningShortcutKeyCode = [defs integerForKey:kPrefCleanKeyCode];
+        _cleaningShortcutModifiers = (NSUInteger)[defs integerForKey:kPrefCleanModifiers];
     }
     return self;
+}
+
++ (NSUInteger)normalizedModifierMask:(NSUInteger)flags {
+    NSUInteger mask = NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagOption | NSEventModifierFlagControl;
+    return flags & mask;
+}
+
++ (NSString *)keyNameForKeyCode:(NSInteger)keyCode {
+    switch (keyCode) {
+        case 0: return @"A"; case 1: return @"S"; case 2: return @"D"; case 3: return @"F";
+        case 4: return @"H"; case 5: return @"G"; case 6: return @"Z"; case 7: return @"X";
+        case 8: return @"C"; case 9: return @"V"; case 11: return @"B"; case 12: return @"Q";
+        case 13: return @"W"; case 14: return @"E"; case 15: return @"R"; case 16: return @"Y";
+        case 17: return @"T"; case 18: return @"1"; case 19: return @"2"; case 20: return @"3";
+        case 21: return @"4"; case 22: return @"6"; case 23: return @"5"; case 24: return @"=";
+        case 25: return @"9"; case 26: return @"7"; case 27: return @"-"; case 28: return @"8";
+        case 29: return @"0"; case 30: return @"]"; case 31: return @"O"; case 32: return @"U";
+        case 33: return @"["; case 34: return @"I"; case 35: return @"P"; case 36: return @"↩";
+        case 37: return @"L"; case 38: return @"J"; case 39: return @"'"; case 40: return @"K";
+        case 41: return @";"; case 42: return @"\\"; case 43: return @","; case 44: return @"/";
+        case 45: return @"N"; case 46: return @"M"; case 47: return @"."; case 48: return @"⇥";
+        case 49: return @"Space"; case 50: return @"`"; case 51: return @"⌫"; case 53: return @"⎋";
+        case 96: return @"F5"; case 97: return @"F6"; case 98: return @"F7"; case 99: return @"F3";
+        case 100: return @"F8"; case 101: return @"F9"; case 103: return @"F11"; case 109: return @"F10";
+        case 111: return @"F12"; case 118: return @"F4"; case 120: return @"F2"; case 122: return @"F1";
+        case 123: return @"←"; case 124: return @"→"; case 125: return @"↓"; case 126: return @"↑";
+        default: return [NSString stringWithFormat:@"#%ld", (long)keyCode];
+    }
+}
+
++ (NSString *)displayStringForKeyCode:(NSInteger)keyCode modifiers:(NSUInteger)modifiers {
+    if (keyCode < 0) return @"Not Set";
+    NSMutableString *str = [NSMutableString string];
+    if (modifiers & NSEventModifierFlagControl) [str appendString:@"⌃"];
+    if (modifiers & NSEventModifierFlagOption) [str appendString:@"⌥"];
+    if (modifiers & NSEventModifierFlagShift) [str appendString:@"⇧"];
+    if (modifiers & NSEventModifierFlagCommand) [str appendString:@"⌘"];
+    [str appendString:[self keyNameForKeyCode:keyCode]];
+    return str;
+}
+
+- (void)setMuteShortcutKeyCode:(NSInteger)muteShortcutKeyCode {
+    _muteShortcutKeyCode = muteShortcutKeyCode;
+    [[NSUserDefaults standardUserDefaults] setInteger:muteShortcutKeyCode forKey:kPrefMuteKeyCode];
+}
+
+- (void)setMuteShortcutModifiers:(NSUInteger)muteShortcutModifiers {
+    _muteShortcutModifiers = [InputMonitor normalizedModifierMask:muteShortcutModifiers];
+    [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)_muteShortcutModifiers forKey:kPrefMuteModifiers];
+}
+
+- (void)setCleaningShortcutKeyCode:(NSInteger)cleaningShortcutKeyCode {
+    _cleaningShortcutKeyCode = cleaningShortcutKeyCode;
+    [[NSUserDefaults standardUserDefaults] setInteger:cleaningShortcutKeyCode forKey:kPrefCleanKeyCode];
+}
+
+- (void)setCleaningShortcutModifiers:(NSUInteger)cleaningShortcutModifiers {
+    _cleaningShortcutModifiers = [InputMonitor normalizedModifierMask:cleaningShortcutModifiers];
+    [[NSUserDefaults standardUserDefaults] setInteger:(NSInteger)_cleaningShortcutModifiers forKey:kPrefCleanModifiers];
+}
+
+- (void)setIgnoreKeyRepeatsEnabled:(BOOL)ignoreKeyRepeatsEnabled {
+    _ignoreKeyRepeatsEnabled = ignoreKeyRepeatsEnabled;
+    [[NSUserDefaults standardUserDefaults] setBool:ignoreKeyRepeatsEnabled forKey:@"ignoreKeyRepeats"];
+}
+
+- (void)setCleaningModeEnabled:(BOOL)cleaningModeEnabled {
+    if (_cleaningModeEnabled == cleaningModeEnabled) return;
+    _cleaningModeEnabled = cleaningModeEnabled;
+    _escapeTapCount = 0;
+    if (_isRunning) {
+        [self restart];
+    }
 }
 
 + (BOOL)isAccessibilityGranted {
@@ -68,7 +166,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
 
 - (BOOL)start {
     if (_eventTap) return YES;
-    
+
     CGEventMask eventMask = (
         CGEventMaskBit(kCGEventKeyDown) |
         CGEventMaskBit(kCGEventKeyUp) |
@@ -81,38 +179,39 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
         CGEventMaskBit(kCGEventOtherMouseUp) |
         CGEventMaskBit(kCGEventScrollWheel)
     );
-    
-    // Use session event tap which directly binds to macOS Accessibility permissions
+
+    // Use active filter tap ONLY while Cleaning Mode is active so normal typing stays ListenOnly
+    CGEventTapOptions tapOption = _cleaningModeEnabled ? kCGEventTapOptionDefault : kCGEventTapOptionListenOnly;
+
     _eventTap = CGEventTapCreate(
         kCGSessionEventTap,
         kCGHeadInsertEventTap,
-        kCGEventTapOptionListenOnly,
+        tapOption,
         eventMask,
         eventTapCallback,
         (__bridge void *)self
     );
-    
-    // Fallback to HID tap if session tap fails
+
     if (!_eventTap) {
         _eventTap = CGEventTapCreate(
             kCGHIDEventTap,
             kCGHeadInsertEventTap,
-            kCGEventTapOptionListenOnly,
+            tapOption,
             eventMask,
             eventTapCallback,
             (__bridge void *)self
         );
     }
-    
+
     if (!_eventTap) {
         NSLog(@"[Clackity] Failed to create CGEventTap. Accessibility permission may be required.");
         return NO;
     }
-    
+
     _runLoopSource = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, _eventTap, 0);
     CFRunLoopAddSource(CFRunLoopGetMain(), _runLoopSource, kCFRunLoopCommonModes);
     CGEventTapEnable(_eventTap, true);
-    
+
     _isRunning = YES;
     return YES;
 }
@@ -136,11 +235,66 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
     _isRunning = NO;
 }
 
-- (void)handleEvent:(CGEventRef)event type:(CGEventType)type {
+- (BOOL)matchesShortcutKeyCode:(int64_t)keyCode flags:(CGEventFlags)flags targetCode:(NSInteger)targetCode targetMods:(NSUInteger)targetMods {
+    if (targetCode < 0 || keyCode != targetCode) return NO;
+    NSUInteger activeMods = 0;
+    if (flags & kCGEventFlagMaskCommand) activeMods |= NSEventModifierFlagCommand;
+    if (flags & kCGEventFlagMaskShift) activeMods |= NSEventModifierFlagShift;
+    if (flags & kCGEventFlagMaskAlternate) activeMods |= NSEventModifierFlagOption;
+    if (flags & kCGEventFlagMaskControl) activeMods |= NSEventModifierFlagControl;
+    return activeMods == targetMods;
+}
+
+- (BOOL)handleEvent:(CGEventRef)event type:(CGEventType)type {
+    // Keyboard Cleaning Mode: block all keyboard events while keeping mouse/trackpad active
+    if (_cleaningModeEnabled) {
+        if (type == kCGEventKeyDown) {
+            int64_t keyCode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
+            CGEventFlags flags = CGEventGetFlags(event);
+
+            if ([self matchesShortcutKeyCode:keyCode flags:flags targetCode:_cleaningShortcutKeyCode targetMods:_cleaningShortcutModifiers]) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if ([self.delegate respondsToSelector:@selector(inputMonitorDidTriggerCleaningModeShortcut)]) {
+                        [self.delegate inputMonitorDidTriggerCleaningModeShortcut];
+                    }
+                });
+                return YES;
+            }
+
+            // Emergency fallback: triple-tap Escape within 1.2s exits Cleaning Mode
+            if (keyCode == 53) {
+                uint64_t now = mach_absolute_time();
+                if (_escapeTapCount > 0) {
+                    uint64_t prev = _escapeTapTimestamps[_escapeTapCount - 1];
+                    double dt = (double)((now - prev) * _tbInfo.numer / _tbInfo.denom) / 1e9;
+                    if (dt > 1.2) {
+                        _escapeTapCount = 0;
+                    }
+                }
+                _escapeTapTimestamps[_escapeTapCount++] = now;
+                if (_escapeTapCount >= 3) {
+                    _escapeTapCount = 0;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if ([self.delegate respondsToSelector:@selector(inputMonitorDidTriggerCleaningModeShortcut)]) {
+                            [self.delegate inputMonitorDidTriggerCleaningModeShortcut];
+                        }
+                    });
+                }
+            } else {
+                _escapeTapCount = 0;
+            }
+            return YES;
+        }
+        if (type == kCGEventKeyUp || type == kCGEventFlagsChanged) {
+            return YES;
+        }
+        // Let mouse clicks & scrolling pass through normally during Cleaning Mode!
+    }
+
     // 1. Password Field Protection: Auto-mute all keystrokes during macOS Secure Event Input
     if (_secureInputProtectionEnabled && IsSecureEventInputEnabled()) {
         if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged) {
-            return;
+            return NO;
         }
     }
 
@@ -148,17 +302,26 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
         case kCGEventKeyDown: {
             int64_t keyCode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
             CGEventFlags flags = CGEventGetFlags(event);
-            
-            // Global Shortcut: Cmd + Shift + \ (keyCode 42)
-            BOOL hasCmd = (flags & kCGEventFlagMaskCommand) != 0;
-            BOOL hasShift = (flags & kCGEventFlagMaskShift) != 0;
-            if (keyCode == 42 && hasCmd && hasShift) {
-                if ([self.delegate respondsToSelector:@selector(inputMonitorDidTriggerGlobalMuteShortcut)]) {
-                    [self.delegate inputMonitorDidTriggerGlobalMuteShortcut];
+
+            if (!_ignoreShortcutsTemporarily) {
+                if ([self matchesShortcutKeyCode:keyCode flags:flags targetCode:_muteShortcutKeyCode targetMods:_muteShortcutModifiers]) {
+                    if ([self.delegate respondsToSelector:@selector(inputMonitorDidTriggerGlobalMuteShortcut)]) {
+                        [self.delegate inputMonitorDidTriggerGlobalMuteShortcut];
+                    }
+                    break;
                 }
+                if ([self matchesShortcutKeyCode:keyCode flags:flags targetCode:_cleaningShortcutKeyCode targetMods:_cleaningShortcutModifiers]) {
+                    if ([self.delegate respondsToSelector:@selector(inputMonitorDidTriggerCleaningModeShortcut)]) {
+                        [self.delegate inputMonitorDidTriggerCleaningModeShortcut];
+                    }
+                    break;
+                }
+            }
+
+            if (_ignoreKeyRepeatsEnabled && CGEventGetIntegerValueField(event, kCGKeyboardEventAutorepeat) != 0) {
                 break;
             }
-            
+
             ClackityKeyCategory cat = [self categoryForKeyCode:keyCode];
             if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectKeyWithCategory:keyCode:isKeyUp:)]) {
                 [self.delegate inputMonitorDidDetectKeyWithCategory:cat keyCode:keyCode isKeyUp:NO];
@@ -167,7 +330,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventKeyUp: {
             int64_t keyCode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
             ClackityKeyCategory cat = [self categoryForKeyCode:keyCode];
@@ -178,14 +341,13 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventFlagsChanged: {
             CGEventFlags currentFlags = CGEventGetFlags(event);
             int64_t keyCode = CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode);
             ClackityKeyCategory cat = [self categoryForKeyCode:keyCode];
-            
             BOOL isKeyUp = [self isModifierKeyUpForCode:keyCode flags:currentFlags];
-            
+
             if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectKeyWithCategory:keyCode:isKeyUp:)]) {
                 [self.delegate inputMonitorDidDetectKeyWithCategory:cat keyCode:keyCode isKeyUp:isKeyUp];
             } else if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectKeyWithCategory:isKeyUp:)]) {
@@ -193,12 +355,11 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventLeftMouseDown: {
             CGPoint location = CGEventGetLocation(event);
             double pressure = CGEventGetDoubleValueField(event, kCGMouseEventPressure);
-            
-            // Detect Trackpad Force Touch / deep press (ignore ordinary multi-clicks)
+
             if (_forceClickSoundEnabled && pressure >= 0.85) {
                 if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectForceClickAtPoint:)]) {
                     [self.delegate inputMonitorDidDetectForceClickAtPoint:location];
@@ -210,7 +371,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventLeftMouseUp: {
             CGPoint location = CGEventGetLocation(event);
             if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectMouseClickAtPoint:isRightClick:isUp:)]) {
@@ -218,7 +379,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventRightMouseDown: {
             CGPoint location = CGEventGetLocation(event);
             if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectMouseClickAtPoint:isRightClick:isUp:)]) {
@@ -226,7 +387,7 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventRightMouseUp: {
             CGPoint location = CGEventGetLocation(event);
             if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectMouseClickAtPoint:isRightClick:isUp:)]) {
@@ -234,16 +395,14 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         case kCGEventScrollWheel: {
-            // Rate-limit scroll wheel sounds so continuous trackpad scrolls sound like discrete mechanical ratchets
             static uint64_t lastScrollTime = 0;
             uint64_t now = mach_absolute_time();
             static mach_timebase_info_data_t timebase;
             if (timebase.denom == 0) mach_timebase_info(&timebase);
             uint64_t elapsedNs = (now - lastScrollTime) * timebase.numer / timebase.denom;
-            
-            // At least 40ms between scroll ratchet clicks (~25 clicks per sec max)
+
             if (elapsedNs > 40000000) {
                 lastScrollTime = now;
                 if ([self.delegate respondsToSelector:@selector(inputMonitorDidDetectScroll)]) {
@@ -252,10 +411,11 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
             }
             break;
         }
-            
+
         default:
             break;
     }
+    return NO;
 }
 
 - (BOOL)isModifierKeyUpForCode:(int64_t)keyCode flags:(CGEventFlags)flags {
@@ -274,30 +434,12 @@ static CGEventRef eventTapCallback(CGEventTapProxy proxy, CGEventType type, CGEv
 
 - (ClackityKeyCategory)categoryForKeyCode:(int64_t)keyCode {
     switch (keyCode) {
-        case 49: // Space
-            return ClackityKeyCategorySpacebar;
-            
-        case 36: // Return
-        case 76: // Numpad Enter
-            return ClackityKeyCategoryEnter;
-            
-        case 51: // Delete/Backspace
-        case 117: // Forward Delete
-            return ClackityKeyCategoryBackspace;
-            
-        case 54: // Right Cmd
-        case 55: // Left Cmd
-        case 56: // Left Shift
-        case 60: // Right Shift
-        case 58: // Left Option
-        case 61: // Right Option
-        case 59: // Left Control
-        case 62: // Right Control
-        case 57: // CapsLock
-        case 48: // Tab
-        case 53: // Escape
+        case 49: return ClackityKeyCategorySpacebar;
+        case 36: case 76: return ClackityKeyCategoryEnter;
+        case 51: case 117: return ClackityKeyCategoryBackspace;
+        case 54: case 55: case 56: case 60: case 58: case 61:
+        case 59: case 62: case 57: case 48: case 53:
             return ClackityKeyCategoryModifier;
-            
         default:
             return ClackityKeyCategoryStandard;
     }

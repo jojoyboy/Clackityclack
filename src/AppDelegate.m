@@ -8,11 +8,16 @@
 #import "HapticEngine.h"
 #import "HardwareMonitor.h"
 #import "AppProfileManager.h"
+#import "AudioDeviceManager.h"
+#import "MediaPlaybackMonitor.h"
+#import "CleaningModeOverlay.h"
+#import "CLIServer.h"
 #import <mach/mach_time.h>
 
 @interface AppDelegate () {
     NSMutableArray<NSNumber *> *_keystrokeTimestamps;
     NSTimer *_wpmDecayTimer;
+    BOOL _typingStatsRefreshPending;
 }
 @property (nonatomic, assign) NSUInteger sessionClackCount;
 @property (nonatomic, assign) NSUInteger currentWPM;
@@ -59,7 +64,7 @@
     
     if ([savedCustomPackObj isKindOfClass:[NSString class]] && [(NSString *)savedCustomPackObj length] > 0) {
         NSString *customPackName = (NSString *)savedCustomPackObj;
-        for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
+        for (CustomSoundPack *pack in [SoundPackManager sharedManager].keyboardPacks) {
             if ([pack.name isEqualToString:customPackName]) {
                 audio.customPack = pack;
                 break;
@@ -69,8 +74,8 @@
     
     // Only auto-select a default studio pack if the user has never explicitly chosen a synthesized profile
     BOOL hasExplicitSynthesizedSelection = (savedCustomPackObj == nil && savedProfileObj != nil);
-    if (!audio.customPack && !hasExplicitSynthesizedSelection && [SoundPackManager sharedManager].customPacks.count > 0) {
-        for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
+    if (!audio.customPack && !hasExplicitSynthesizedSelection && [SoundPackManager sharedManager].keyboardPacks.count > 0) {
+        for (CustomSoundPack *pack in [SoundPackManager sharedManager].keyboardPacks) {
             if ([pack.name containsString:@"Holy Panda"] || [pack.name containsString:@"NovelKeys Cream"]) {
                 audio.customPack = pack;
                 [defs setObject:pack.name forKey:@"selectedCustomPack"];
@@ -78,8 +83,18 @@
             }
         }
         if (!audio.customPack) {
-            audio.customPack = [SoundPackManager sharedManager].customPacks.firstObject;
+            audio.customPack = [SoundPackManager sharedManager].keyboardPacks.firstObject;
             [defs setObject:audio.customPack.name forKey:@"selectedCustomPack"];
+        }
+    }
+
+    NSString *savedMousePack = [defs stringForKey:@"selectedMousePack"];
+    if (savedMousePack.length > 0) {
+        for (CustomSoundPack *mPack in [SoundPackManager sharedManager].mousePacks) {
+            if ([mPack.name isEqualToString:savedMousePack]) {
+                audio.customMousePack = mPack;
+                break;
+            }
         }
     }
     
@@ -105,12 +120,33 @@
     ripple.enabled = [defs boolForKey:@"rippleEnabled"];
     ripple.colorTheme = (ClackityRippleColor)[defs integerForKey:@"rippleColorTheme"];
     
-    // Setup and start input monitoring & hardware detection
+    // Setup and start input monitoring, audio device manager, media playback monitor, & hardware detection
+    [[AudioDeviceManager sharedManager] start];
+    [[MediaPlaybackMonitor sharedMonitor] start];
+    audio.isMusicMuted = [MediaPlaybackMonitor sharedMonitor].musicAwareEnabled && [MediaPlaybackMonitor sharedMonitor].isMediaPlaying;
+
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(mediaPlaybackChanged:)
+                                                 name:ClackityMediaPlaybackDidChangeNotification
+                                               object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(audioDeviceChanged:)
+                                                 name:ClackityAudioDeviceDidChangeNotification
+                                               object:nil];
+
+    __weak typeof(self) weakSelf = self;
+    [CleaningModeOverlay sharedOverlay].onUnlockRequested = ^{
+        [weakSelf setCleaningModeEnabled:NO];
+    };
+
     [[HardwareMonitor sharedMonitor] start];
     InputMonitor *monitor = [InputMonitor sharedMonitor];
     monitor.delegate = self;
     monitor.secureInputProtectionEnabled = [defs boolForKey:@"secureInputProtection"];
     monitor.forceClickSoundEnabled = [defs boolForKey:@"forceClickSound"];
+    
+    // Start two-way CLI IPC server
+    [[CLIServer sharedServer] start];
     
     // Listen for meeting app switches and context-aware profiles
     [[[NSWorkspace sharedWorkspace] notificationCenter] addObserver:self
@@ -251,15 +287,73 @@
 }
 
 - (void)applicationWillTerminate:(NSNotification *)aNotification {
+    [[CLIServer sharedServer] stop];
+    [[MediaPlaybackMonitor sharedMonitor] stop];
+    [[AudioDeviceManager sharedManager] stop];
     [[HardwareMonitor sharedMonitor] stop];
     [[InputMonitor sharedMonitor] stop];
     [[AudioEngine sharedEngine] stop];
+}
+
+- (void)mediaPlaybackChanged:(NSNotification *)notification {
+    MediaPlaybackMonitor *m = [MediaPlaybackMonitor sharedMonitor];
+    [AudioEngine sharedEngine].isMusicMuted = (m.musicAwareEnabled && m.isMediaPlaying);
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)audioDeviceChanged:(NSNotification *)notification {
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)setCleaningModeEnabled:(BOOL)cleaningModeEnabled {
+    if (_cleaningModeEnabled == cleaningModeEnabled) return;
+    _cleaningModeEnabled = cleaningModeEnabled;
+    [AudioEngine sharedEngine].isCleaningMuted = cleaningModeEnabled;
+    [InputMonitor sharedMonitor].cleaningModeEnabled = cleaningModeEnabled;
+    if (cleaningModeEnabled) {
+        InputMonitor *im = [InputMonitor sharedMonitor];
+        NSString *sc = [InputMonitor displayStringForKeyCode:im.cleaningShortcutKeyCode modifiers:im.cleaningShortcutModifiers];
+        [[CleaningModeOverlay sharedOverlay] showWithShortcutDescription:(im.cleaningShortcutKeyCode >= 0 ? sc : nil)];
+    } else {
+        [[CleaningModeOverlay sharedOverlay] hide];
+    }
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (BOOL)selectMouseProfileOrPackNamed:(NSString *)name {
+    if (name.length == 0) return NO;
+    AudioEngine *audio = [AudioEngine sharedEngine];
+    for (CustomSoundPack *pack in [SoundPackManager sharedManager].mousePacks) {
+        if ([pack.name localizedCaseInsensitiveContainsString:name] ||
+            (pack.packUUID.length > 0 && [pack.packUUID caseInsensitiveCompare:name] == NSOrderedSame)) {
+            audio.customMousePack = pack;
+            [[NSUserDefaults standardUserDefaults] setObject:pack.name forKey:@"selectedMousePack"];
+            [[MenuBarController sharedController] updateStatusItem];
+            [audio playMouseClick:NO isUp:NO];
+            return YES;
+        }
+    }
+    for (NSNumber *num in [SoundSynthesizer allMouseProfiles]) {
+        ClackityMouseProfile prof = (ClackityMouseProfile)num.integerValue;
+        NSString *pName = [SoundSynthesizer nameForMouseProfile:prof];
+        if ([pName localizedCaseInsensitiveContainsString:name]) {
+            audio.customMousePack = nil;
+            audio.currentMouseProfile = prof;
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"selectedMousePack"];
+            [[MenuBarController sharedController] updateStatusItem];
+            [audio playMouseClick:NO isUp:NO];
+            return YES;
+        }
+    }
+    return NO;
 }
 
 - (void)resetSessionStats {
     _sessionClackCount = 0;
     _currentWPM = 0;
     [_keystrokeTimestamps removeAllObjects];
+    [_wpmDecayTimer invalidate];
+    _wpmDecayTimer = nil;
     [[MenuBarController sharedController] updateStatusItem];
 }
 
@@ -299,15 +393,24 @@
         NSUInteger calculatedWPM = (NSUInteger)round(_keystrokeTimestamps.count * 2.4);
         _currentWPM = calculatedWPM;
         
-        if (self.menuBarDisplayStyle > 0) {
-            [[MenuBarController sharedController] updateStatusItemTitle];
-            
-            // Schedule WPM decay timer
-            [_wpmDecayTimer invalidate];
-            _wpmDecayTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
+        if (self.menuBarDisplayStyle > 0 && !_typingStatsRefreshPending) {
+            _typingStatsRefreshPending = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+                self->_typingStatsRefreshPending = NO;
+                [[MenuBarController sharedController] updateStatusItemTitle];
+            });
+        }
+
+        if (_wpmDecayTimer) {
+            _wpmDecayTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:2.0];
+        } else {
+            _wpmDecayTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:NO block:^(NSTimer *timer) {
+                self->_wpmDecayTimer = nil;
                 [self->_keystrokeTimestamps removeAllObjects];
                 self.currentWPM = 0;
-                [[MenuBarController sharedController] updateStatusItemTitle];
+                if (self.menuBarDisplayStyle == 2) {
+                    [[MenuBarController sharedController] updateStatusItemTitle];
+                }
             }];
         }
     }
@@ -320,6 +423,10 @@
 - (void)inputMonitorDidTriggerGlobalMuteShortcut {
     [[AudioEngine sharedEngine] toggleMute];
     [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)inputMonitorDidTriggerCleaningModeShortcut {
+    [self setCleaningModeEnabled:!self.cleaningModeEnabled];
 }
 
 - (void)inputMonitorDidDetectMouseClickAtPoint:(CGPoint)screenPoint isRightClick:(BOOL)isRightClick isUp:(BOOL)isUp {
@@ -462,6 +569,33 @@
         }
         [[NSUserDefaults standardUserDefaults] setBool:self.manualGamingModeEnabled forKey:@"manualGamingMode"];
         [self refreshGamingModeForApp:nil];
+        [[MenuBarController sharedController] updateStatusItem];
+    } else if ([host isEqualToString:@"clean"] || [host isEqualToString:@"cleaning"]) {
+        NSString *state = params[@"enabled"] ?: params[@"state"];
+        BOOL next = !self.cleaningModeEnabled;
+        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
+        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
+        [self setCleaningModeEnabled:next];
+    } else if ([host isEqualToString:@"mouse"]) {
+        NSString *name = params[@"name"] ?: params[@"profile"];
+        if (name) {
+            [self selectMouseProfileOrPackNamed:name];
+        }
+    } else if ([host isEqualToString:@"headphone-only"]) {
+        NSString *state = params[@"enabled"] ?: params[@"state"];
+        AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
+        BOOL next = !adm.headphoneOnlyModeEnabled;
+        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
+        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
+        adm.headphoneOnlyModeEnabled = next;
+        [[MenuBarController sharedController] updateStatusItem];
+    } else if ([host isEqualToString:@"music-aware"]) {
+        NSString *state = params[@"enabled"] ?: params[@"state"];
+        MediaPlaybackMonitor *mm = [MediaPlaybackMonitor sharedMonitor];
+        BOOL next = !mm.musicAwareEnabled;
+        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
+        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
+        mm.musicAwareEnabled = next;
         [[MenuBarController sharedController] updateStatusItem];
     } else if ([host isEqualToString:@"settings"]) {
         [NSApp activateIgnoringOtherApps:YES];

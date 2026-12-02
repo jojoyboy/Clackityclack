@@ -19,6 +19,13 @@ typedef NS_ENUM(NSInteger, ClackitySoundProfile) {
     ClackitySoundProfilePop = 11              // Modern Bubble Pop (ASMR)
 };
 
+typedef NS_ENUM(NSInteger, ClackityMouseProfile) {
+    ClackityMouseProfileMicroswitch = 0,     // Classic Crisp Microswitch (Logitech / Razer style)
+    ClackityMouseProfileOpticalGaming = 1,   // Omron / Optical Snappy Gaming Mouse
+    ClackityMouseProfileSilentStudio = 2,    // Kailh Silent Studio Mouse
+    ClackityMouseProfileVintageTrackball = 3 // Heavy Vintage Trackball / Mouse
+};
+
 typedef NS_ENUM(NSInteger, ClackityKeyCategory) {
     ClackityKeyCategoryStandard = 0,
     ClackityKeyCategorySpacebar = 1,
@@ -40,6 +47,14 @@ typedef NS_ENUM(NSInteger, ClackityKeyCategory) {
 + (NSString *)nameForProfile:(ClackitySoundProfile)profile;
 + (NSString *)subtitleForProfile:(ClackitySoundProfile)profile;
 + (NSArray<NSNumber *> *)allProfiles;
+
++ (AVAudioPCMBuffer *)bufferForMouseProfile:(ClackityMouseProfile)mouseProfile
+                                   category:(ClackityKeyCategory)category
+                                    isKeyUp:(BOOL)isKeyUp
+                                  variation:(NSInteger)variation;
++ (NSString *)nameForMouseProfile:(ClackityMouseProfile)profile;
++ (NSString *)subtitleForMouseProfile:(ClackityMouseProfile)profile;
++ (NSArray<NSNumber *> *)allMouseProfiles;
 
 // Vintage Typewriter Authentic Acoustics
 + (AVAudioPCMBuffer *)typewriterMarginBellBuffer;

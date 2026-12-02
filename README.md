@@ -33,20 +33,17 @@ To update a Homebrew installation, run `brew upgrade --cask clackity`.
 
 Download [Clackity-Installer.pkg](https://github.com/jojoyboy/Clackityclack/releases/latest/download/Clackity-Installer.pkg) or [Clackity-macOS.zip](https://github.com/jojoyboy/Clackityclack/releases/latest/download/Clackity-macOS.zip). Open the package to install, or unzip it and move Clackity to Applications. Launch Clackity and grant [Accessibility permission](#macos-accessibility-permission).
 
-The [v1.0.6 release](https://github.com/jojoyboy/Clackityclack/releases/tag/v1.0.6) downloads are approximately 1.25 MB for the installer and 1.28 MB for the ZIP.
-
 If macOS blocks the downloaded app or installer, see [Apple's Gatekeeper instructions](https://support.apple.com/en-us/102445).
 
 ## Features
 
-- **Switch sounds** include bundled recordings for Holy Panda, NovelKeys Cream, and Turquoise Tealios, plus synthesized profiles such as IBM Model M and Topre 45g. The Sound Store offers additional packs with previews where available.
-- **Audio controls** include tone balance, stereo panning based on key position, typing dynamics, and separate controls for keyboard, mouse, and scroll sounds.
-- **Click effects** draw a customizable ripple under the cursor. Compatible Force Touch trackpads can provide haptic feedback.
-- **App-specific profiles** switch sound profiles when you bring a configured app to the foreground.
-- **Meeting auto-mute** mutes sounds while a recognized app such as Zoom, Teams, FaceTime, Webex, Discord, or Slack is in the foreground. It uses the active app to decide when to mute.
-- **Gaming Mode** can be toggled from the menu bar or set to mute automatically when a recognized game is in the foreground.
-- **Secure Input protection**, when enabled, suppresses input feedback when macOS reports that Secure Event Input is active.
-- **Menu bar controls** include an optional session key count or live WPM display. Settings also offers launch at login, background update checks, and an optional Dock icon while Settings is open.
+- **Lock-free real-time audio engine** (`AVAudioSourceNode` + CoreAudio DSP) with configurable buffer latency tiers (`64`–`512` frames) and automatic idle CPU sleep.
+- **Switch & mouse soundpacks** include bundled recordings for Holy Panda, NovelKeys Cream, and Turquoise Tealios, 12 synthesized switch profiles (including IBM Model M and Topre 45g), 4 synthesized mouse profiles, independent mouse soundpacks, and a Sound Store with previews. Supports both Mechvibes and Thock `config.json` packs with live folder watching.
+- **Audio controls** include Tone Balance EQ, Krytox lube filter, room acoustics reverb, key-pitch row mapping, continuous random pitch variation, adaptive spatial width, typing dynamics, held key-repeat suppression, audio output device selection, per-output volume memory, and separate controls for keyboard, mouse, and scroll sounds.
+- **Click effects & haptics** draw a customizable ripple under the cursor, with Force Touch trackpad haptic feedback and Force Click detection.
+- **Smart auto-mute & profiles** include App-specific profiles, Meeting auto-mute (Zoom, Teams, FaceTime, Webex, Discord, Slack), **Music Aware** auto-mute (Spotify, Apple Music, VLC, IINA, Now Playing), **Headphone-Only Mode**, **Gaming Mode**, external keyboard detection, and **Secure Input** protection.
+- **Keyboard Cleaning Mode** locks all keyboard input while keeping the trackpad/mouse active, with a floating Unlock HUD and triple-tap `Esc` safety exit.
+- **Automation & power-user tools** include the two-way `clack` CLI (`status`, `ls`, `set-soundpack`, `set-mousepack`, `clean`, `volume`, etc.), `clackity://` URL scheme, a Raycast extension in `raycast-extension/`, customizable global hotkeys, 10-language localization, and menu bar WPM / clack odometer.
 
 ## 🚀 Building from Source
 

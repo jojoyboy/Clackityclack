@@ -9,6 +9,9 @@
 #import "HapticEngine.h"
 #import "HardwareMonitor.h"
 #import "AppProfileManager.h"
+#import "AudioDeviceManager.h"
+#import "MediaPlaybackMonitor.h"
+#import "CLIServer.h"
 #import <ServiceManagement/ServiceManagement.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -104,6 +107,9 @@
         _labelView.drawsBackground = NO;
         _labelView.textColor = [NSColor labelColor];
         [self addSubview:_labelView];
+
+        [self setAccessibilityRole:NSAccessibilityButtonRole];
+        [self setAccessibilityLabel:title];
     }
     return self;
 }
@@ -271,7 +277,12 @@
         _playButton.font = [NSFont systemFontOfSize:10.5 weight:NSFontWeightMedium];
         _playButton.target = self;
         _playButton.action = @selector(playClicked:);
+        [_playButton setAccessibilityLabel:[NSString stringWithFormat:@"Preview %@", name]];
         [self addSubview:_playButton];
+
+        [self setAccessibilityElement:YES];
+        [self setAccessibilityRole:NSAccessibilityButtonRole];
+        [self setAccessibilityLabel:[NSString stringWithFormat:@"%@, %@, %@", name, tagText, subtitle]];
     }
     return self;
 }
@@ -351,6 +362,7 @@
 @property (nonatomic, strong) NSSlider *volumeSlider;
 @property (nonatomic, strong) NSTextField *volumeLabel;
 @property (nonatomic, strong) NSPopUpButton *profilePopUp;
+@property (nonatomic, strong) NSPopUpButton *mouseProfilePopUp;
 @property (nonatomic, strong) NSMutableArray<SwitchCardView *> *switchCardViews;
 
 // Section 1: Acoustics & EQ
@@ -378,12 +390,23 @@
 @property (nonatomic, strong) NSButton *secureInputCheck;
 @property (nonatomic, strong) NSButton *meetingMuteCheck;
 @property (nonatomic, strong) NSButton *gamingMuteCheck;
+@property (nonatomic, strong) NSButton *musicAwareCheck;
+@property (nonatomic, strong) NSButton *headphoneOnlyCheck;
 @property (nonatomic, strong) NSButton *spatialAudioCheck;
+@property (nonatomic, strong) NSSlider *spatialWidthSlider;
+@property (nonatomic, strong) NSTextField *spatialWidthLabel;
+@property (nonatomic, strong) NSSlider *pitchVarSlider;
+@property (nonatomic, strong) NSTextField *pitchVarLabel;
+@property (nonatomic, strong) NSPopUpButton *outputDevicePopUp;
+@property (nonatomic, strong) NSPopUpButton *latencyTierPopUp;
+@property (nonatomic, strong) NSButton *perOutputVolumeCheck;
+@property (nonatomic, strong) NSButton *idleSleepCheck;
 @property (nonatomic, strong) NSButton *muteModifiersCheck;
 @property (nonatomic, strong) NSButton *keyDownCheck;
 @property (nonatomic, strong) NSButton *keyUpCheck;
 @property (nonatomic, strong) NSButton *mouseClickCheck;
 @property (nonatomic, strong) NSButton *mouseScrollCheck;
+@property (nonatomic, strong) NSButton *ignoreKeyRepeatsCheck;
 
 // Section 2: Haptics & Feedback
 @property (nonatomic, strong) FlippedView *hapticsSectionView;
@@ -426,9 +449,16 @@
 @property (nonatomic, strong) FlippedCardView *appProfilesCard;
 @property (nonatomic, strong) FlippedView *customRulesContainerView;
 @property (nonatomic, strong) FlippedCardView *permCard;
+@property (nonatomic, strong) FlippedCardView *utilitiesCard;
 @property (nonatomic, strong) FlippedCardView *aboutCard;
 @property (nonatomic, strong) NSTextField *accessibilityStatusLabel;
 @property (nonatomic, strong) NSButton *accessibilityFixBtn;
+@property (nonatomic, strong) NSButton *muteShortcutBtn;
+@property (nonatomic, strong) NSButton *cleanShortcutBtn;
+@property (nonatomic, strong) NSButton *installCLIBtn;
+@property (nonatomic, strong) NSTextField *cliStatusLabel;
+@property (nonatomic, assign) NSInteger recordingShortcutTarget; // 0: none, 1: mute, 2: cleaning
+@property (nonatomic, strong, nullable) id shortcutMonitor;
 
 @end
 
@@ -457,6 +487,10 @@
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(hardwareDidChangeNotification:)
                                                      name:ClackityHardwareDidChangeNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(audioDeviceDidChangeNotification:)
+                                                     name:ClackityAudioDeviceDidChangeNotification
                                                    object:nil];
     }
     return self;
@@ -726,7 +760,7 @@
     currentY += 68.0;
     
     // 2. Section Header: Studio Recorded Switches (Authentic Hardware Recordings)
-    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].customPacks;
+    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].keyboardPacks;
     NSTextField *studioTitle = [self labelWithText:@"STUDIO RECORDED SWITCHES" bold:YES fontSize:11];
     studioTitle.textColor = [NSColor secondaryLabelColor];
     studioTitle.frame = NSMakeRect(x + 4, currentY, 350, 16);
@@ -872,7 +906,33 @@
     openPacksBtn.action = @selector(openPacksDirectoryClicked:);
     [packCard addSubview:openPacksBtn];
     
-    currentY += 75.0;
+    currentY += 68.0;
+
+    // 5. Independent Mouse Soundpack / Profile Card
+    NSTextField *mouseTitle = [self labelWithText:@"INDEPENDENT MOUSE SOUNDPACK" bold:YES fontSize:11];
+    mouseTitle.textColor = [NSColor secondaryLabelColor];
+    mouseTitle.frame = NSMakeRect(x + 4, currentY, 320, 16);
+    [self.switchesSectionView addSubview:mouseTitle];
+    currentY += 22.0;
+
+    FlippedCardView *mouseCard = [self cardContainerWithFrame:NSMakeRect(x, currentY, cardWidth, 54)];
+    [self.switchesSectionView addSubview:mouseCard];
+
+    self.mouseProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(14, 14, 340, 26) pullsDown:NO];
+    self.mouseProfilePopUp.target = self;
+    self.mouseProfilePopUp.action = @selector(mouseProfileChanged:);
+    [self.mouseProfilePopUp setAccessibilityLabel:@"Mouse Sound Profile"];
+    [self reloadMouseProfilePopUp];
+    [mouseCard addSubview:self.mouseProfilePopUp];
+
+    NSButton *testMouseBtn = [[NSButton alloc] initWithFrame:NSMakeRect(366, 13, 113, 28)];
+    testMouseBtn.title = @"Test Click 🖱️";
+    testMouseBtn.bezelStyle = NSBezelStyleRounded;
+    testMouseBtn.target = self;
+    testMouseBtn.action = @selector(testMouseClicked:);
+    [mouseCard addSubview:testMouseBtn];
+
+    currentY += 74.0;
     
     self.switchesSectionView.frame = NSMakeRect(0, 0, 535, currentY);
 }
@@ -880,7 +940,7 @@
 #pragma mark - Section 1: Acoustics & EQ
 
 - (FlippedView *)buildAcousticsView {
-    CGFloat totalHeight = 980.0;
+    CGFloat totalHeight = 1300.0;
     FlippedView *container = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, 535, totalHeight)];
     container.autoresizingMask = NSViewWidthSizable;
     CGFloat cardWidth = 495.0;
@@ -1042,54 +1102,100 @@
     self.testRatchetBtn.autoresizingMask = NSViewMinXMargin;
     [twCard addSubview:self.testRatchetBtn];
     
-    // 4. Dynamic Strike Velocity & Spatial Audio (Y = 588, height = 115)
-    FlippedCardView *dynCard = [self cardContainerWithFrame:NSMakeRect(x, 588, cardWidth, 115)];
+    // 4. Dynamic Strike Velocity, Pitch Variation & Spatial Audio (Y = 588, height = 186)
+    FlippedCardView *dynCard = [self cardContainerWithFrame:NSMakeRect(x, 588, cardWidth, 186)];
     [container addSubview:dynCard];
     
-    NSTextField *dynTitle = [self labelWithText:@"Dynamics & Spatial Stereo Acoustics" bold:YES fontSize:13];
-    dynTitle.frame = NSMakeRect(16, 14, 350, 18);
+    NSTextField *dynTitle = [self labelWithText:@"Dynamics, Pitch Variation & Spatial Audio" bold:YES fontSize:13];
+    dynTitle.frame = NSMakeRect(16, 14, 380, 18);
     [dynCard addSubview:dynTitle];
     
     self.velocityDynamicsCheck = [self checkboxWithTitle:@"Dynamic Keystroke Velocity (punchier bottom-out on rapid typing bursts)" action:@selector(velocityDynamicsToggled:)];
-    self.velocityDynamicsCheck.frame = NSMakeRect(18, 38, 450, 20);
+    self.velocityDynamicsCheck.frame = NSMakeRect(18, 38, 455, 20);
     self.velocityDynamicsCheck.autoresizingMask = NSViewWidthSizable;
     [dynCard addSubview:self.velocityDynamicsCheck];
     
-    self.spatialAudioCheck = [self checkboxWithTitle:@"Spatial Stereo Audio (pans keystrokes across headphones by key position)" action:@selector(spatialAudioToggled:)];
-    self.spatialAudioCheck.frame = NSMakeRect(18, 62, 450, 20);
+    self.spatialAudioCheck = [self checkboxWithTitle:@"Spatial Stereo Audio (pans keystrokes by key position)" action:@selector(spatialAudioToggled:)];
+    self.spatialAudioCheck.frame = NSMakeRect(18, 62, 455, 20);
     self.spatialAudioCheck.autoresizingMask = NSViewWidthSizable;
     [dynCard addSubview:self.spatialAudioCheck];
+
+    NSTextField *swLbl = [self labelWithText:@"Spatial Width:" bold:NO fontSize:11.5];
+    swLbl.frame = NSMakeRect(36, 88, 105, 18);
+    [dynCard addSubview:swLbl];
+
+    self.spatialWidthSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(145, 85, 260, 22)];
+    self.spatialWidthSlider.minValue = 0.0;
+    self.spatialWidthSlider.maxValue = 2.0;
+    self.spatialWidthSlider.continuous = YES;
+    self.spatialWidthSlider.target = self;
+    self.spatialWidthSlider.action = @selector(spatialWidthSliderChanged:);
+    [self.spatialWidthSlider setAccessibilityLabel:@"Spatial Stereo Width"];
+    [dynCard addSubview:self.spatialWidthSlider];
+
+    self.spatialWidthLabel = [self labelWithText:@"100%" bold:YES fontSize:11];
+    self.spatialWidthLabel.textColor = [NSColor secondaryLabelColor];
+    self.spatialWidthLabel.frame = NSMakeRect(415, 88, 60, 18);
+    [dynCard addSubview:self.spatialWidthLabel];
+
+    NSTextField *pvLbl = [self labelWithText:@"Pitch Variation:" bold:NO fontSize:11.5];
+    pvLbl.frame = NSMakeRect(18, 118, 120, 18);
+    [dynCard addSubview:pvLbl];
+
+    self.pitchVarSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(145, 115, 260, 22)];
+    self.pitchVarSlider.minValue = 0.0;
+    self.pitchVarSlider.maxValue = 0.20;
+    self.pitchVarSlider.continuous = YES;
+    self.pitchVarSlider.target = self;
+    self.pitchVarSlider.action = @selector(pitchVarSliderChanged:);
+    [self.pitchVarSlider setAccessibilityLabel:@"Random Keystroke Pitch Variation"];
+    [dynCard addSubview:self.pitchVarSlider];
+
+    self.pitchVarLabel = [self labelWithText:@"±3%" bold:YES fontSize:11];
+    self.pitchVarLabel.textColor = [NSColor secondaryLabelColor];
+    self.pitchVarLabel.frame = NSMakeRect(415, 118, 60, 18);
+    [dynCard addSubview:self.pitchVarLabel];
     
     self.muteModifiersCheck = [self checkboxWithTitle:@"Mute modifier keys (Shift, Cmd, Opt, Ctrl)" action:@selector(muteModifiersToggled:)];
-    self.muteModifiersCheck.frame = NSMakeRect(18, 86, 450, 20);
+    self.muteModifiersCheck.frame = NSMakeRect(18, 150, 450, 20);
     self.muteModifiersCheck.autoresizingMask = NSViewWidthSizable;
     [dynCard addSubview:self.muteModifiersCheck];
     
-    // 5. Privacy & Meeting Intelligence (Y = 721, height = 110)
-    FlippedCardView *privCard = [self cardContainerWithFrame:NSMakeRect(x, 721, cardWidth, 110)];
+    // 5. Privacy, Music Awareness & Headphone Intelligence (Y = 792, height = 156)
+    FlippedCardView *privCard = [self cardContainerWithFrame:NSMakeRect(x, 792, cardWidth, 156)];
     [container addSubview:privCard];
     
-    NSTextField *privTitle = [self labelWithText:@"Privacy & Trigger Suppression" bold:YES fontSize:13];
-    privTitle.frame = NSMakeRect(16, 14, 300, 18);
+    NSTextField *privTitle = [self labelWithText:@"Privacy, Music Awareness & Smart Auto-Mute" bold:YES fontSize:13];
+    privTitle.frame = NSMakeRect(16, 14, 380, 18);
     [privCard addSubview:privTitle];
     
     self.secureInputCheck = [self checkboxWithTitle:@"Auto-mute in password fields (macOS Secure Event Input)" action:@selector(secureInputToggled:)];
-    self.secureInputCheck.frame = NSMakeRect(18, 38, 450, 20);
+    self.secureInputCheck.frame = NSMakeRect(18, 38, 455, 20);
     self.secureInputCheck.autoresizingMask = NSViewWidthSizable;
     [privCard addSubview:self.secureInputCheck];
     
     self.meetingMuteCheck = [self checkboxWithTitle:@"Auto-mute in meetings (Zoom, Teams, Google Meet, FaceTime...)" action:@selector(meetingMuteToggled:)];
-    self.meetingMuteCheck.frame = NSMakeRect(18, 60, 450, 20);
+    self.meetingMuteCheck.frame = NSMakeRect(18, 60, 455, 20);
     self.meetingMuteCheck.autoresizingMask = NSViewWidthSizable;
     [privCard addSubview:self.meetingMuteCheck];
     
     self.gamingMuteCheck = [self checkboxWithTitle:@"Gaming Mode: Auto-mute in games (Steam, Epic, macOS Games)" action:@selector(gamingMuteToggled:)];
-    self.gamingMuteCheck.frame = NSMakeRect(18, 82, 450, 20);
+    self.gamingMuteCheck.frame = NSMakeRect(18, 82, 455, 20);
     self.gamingMuteCheck.autoresizingMask = NSViewWidthSizable;
     [privCard addSubview:self.gamingMuteCheck];
+
+    self.musicAwareCheck = [self checkboxWithTitle:@"Music Aware: Auto-mute when Spotify, Apple Music, or VLC plays" action:@selector(musicAwareToggled:)];
+    self.musicAwareCheck.frame = NSMakeRect(18, 104, 455, 20);
+    self.musicAwareCheck.autoresizingMask = NSViewWidthSizable;
+    [privCard addSubview:self.musicAwareCheck];
+
+    self.headphoneOnlyCheck = [self checkboxWithTitle:@"Headphone-Only Mode (mute on built-in speakers, enable on headphones)" action:@selector(headphoneOnlyToggled:)];
+    self.headphoneOnlyCheck.frame = NSMakeRect(18, 126, 455, 20);
+    self.headphoneOnlyCheck.autoresizingMask = NSViewWidthSizable;
+    [privCard addSubview:self.headphoneOnlyCheck];
     
-    // 6. Acoustic Trigger Controls (Y = 849, height = 115)
-    FlippedCardView *trigCard = [self cardContainerWithFrame:NSMakeRect(x, 849, cardWidth, 115)];
+    // 6. Acoustic Trigger Controls (Y = 966, height = 132)
+    FlippedCardView *trigCard = [self cardContainerWithFrame:NSMakeRect(x, 966, cardWidth, 132)];
     [container addSubview:trigCard];
     
     NSTextField *trigTitle = [self labelWithText:@"Detailed Audio Triggers" bold:YES fontSize:13];
@@ -1097,20 +1203,66 @@
     [trigCard addSubview:trigTitle];
     
     self.keyDownCheck = [self checkboxWithTitle:@"Keystroke Down sound" action:@selector(keyDownToggled:)];
-    self.keyDownCheck.frame = NSMakeRect(22, 42, 200, 20);
+    self.keyDownCheck.frame = NSMakeRect(22, 40, 200, 20);
     [trigCard addSubview:self.keyDownCheck];
     
     self.keyUpCheck = [self checkboxWithTitle:@"Keystroke Up sound" action:@selector(keyUpToggled:)];
-    self.keyUpCheck.frame = NSMakeRect(240, 42, 200, 20);
+    self.keyUpCheck.frame = NSMakeRect(240, 40, 200, 20);
     [trigCard addSubview:self.keyUpCheck];
     
     self.mouseClickCheck = [self checkboxWithTitle:@"Mouse click sounds" action:@selector(mouseClickToggled:)];
-    self.mouseClickCheck.frame = NSMakeRect(22, 74, 200, 20);
+    self.mouseClickCheck.frame = NSMakeRect(22, 70, 200, 20);
     [trigCard addSubview:self.mouseClickCheck];
     
     self.mouseScrollCheck = [self checkboxWithTitle:@"Mouse scroll clicks" action:@selector(mouseScrollToggled:)];
-    self.mouseScrollCheck.frame = NSMakeRect(240, 74, 200, 20);
+    self.mouseScrollCheck.frame = NSMakeRect(240, 70, 200, 20);
     [trigCard addSubview:self.mouseScrollCheck];
+
+    self.ignoreKeyRepeatsCheck = [self checkboxWithTitle:@"Ignore held key repeats (single sound per physical press)" action:@selector(ignoreKeyRepeatsToggled:)];
+    self.ignoreKeyRepeatsCheck.frame = NSMakeRect(22, 98, 455, 20);
+    [trigCard addSubview:self.ignoreKeyRepeatsCheck];
+
+    // 7. Audio Output Device, Latency Tiers & Idle CPU Sleep (Y = 1116, height = 160)
+    FlippedCardView *devCard = [self cardContainerWithFrame:NSMakeRect(x, 1116, cardWidth, 160)];
+    [container addSubview:devCard];
+
+    NSTextField *devTitle = [self labelWithText:@"Audio Output, Latency & Power Optimization" bold:YES fontSize:13];
+    devTitle.frame = NSMakeRect(16, 14, 380, 18);
+    [devCard addSubview:devTitle];
+
+    NSTextField *outDevLbl = [self labelWithText:@"Output Device:" bold:NO fontSize:11.5];
+    outDevLbl.frame = NSMakeRect(20, 44, 125, 18);
+    [devCard addSubview:outDevLbl];
+
+    self.outputDevicePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(150, 40, 320, 26) pullsDown:NO];
+    self.outputDevicePopUp.target = self;
+    self.outputDevicePopUp.action = @selector(outputDeviceChanged:);
+    [self.outputDevicePopUp setAccessibilityLabel:@"Audio Output Device"];
+    [devCard addSubview:self.outputDevicePopUp];
+
+    NSTextField *latLbl = [self labelWithText:@"Audio Latency:" bold:NO fontSize:11.5];
+    latLbl.frame = NSMakeRect(20, 76, 125, 18);
+    [devCard addSubview:latLbl];
+
+    self.latencyTierPopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(150, 72, 320, 26) pullsDown:NO];
+    [self.latencyTierPopUp addItemsWithTitles:@[
+        @"Ultra Low (64 frames · Lowest Latency)",
+        @"Low (128 frames · Recommended)",
+        @"Balanced (256 frames · Lower Power)",
+        @"Power Saver (512 frames · Battery)"
+    ]];
+    self.latencyTierPopUp.target = self;
+    self.latencyTierPopUp.action = @selector(latencyTierChanged:);
+    [self.latencyTierPopUp setAccessibilityLabel:@"Audio Latency Tier"];
+    [devCard addSubview:self.latencyTierPopUp];
+
+    self.perOutputVolumeCheck = [self checkboxWithTitle:@"Remember separate volume level per audio output device" action:@selector(perOutputVolumeToggled:)];
+    self.perOutputVolumeCheck.frame = NSMakeRect(18, 104, 455, 20);
+    [devCard addSubview:self.perOutputVolumeCheck];
+
+    self.idleSleepCheck = [self checkboxWithTitle:@"Idle CPU Optimization (sleep audio engine when not typing)" action:@selector(idleSleepToggled:)];
+    self.idleSleepCheck.frame = NSMakeRect(18, 128, 455, 20);
+    [devCard addSubview:self.idleSleepCheck];
     
     return container;
 }
@@ -1302,19 +1454,19 @@
     FlippedView *view = [[FlippedView alloc] initWithFrame:NSMakeRect(0, 0, 535, 520)];
     
     // Top Search Bar (Y = 12)
-    self.packsSearchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 12, 275, 28)];
+    self.packsSearchField = [[NSSearchField alloc] initWithFrame:NSMakeRect(20, 12, 235, 28)];
     self.packsSearchField.placeholderString = @"Search switch name, type, profile...";
     self.packsSearchField.target = self;
     self.packsSearchField.action = @selector(packsFilterChanged:);
     [view addSubview:self.packsSearchField];
     
     // Category Filter Chips
-    self.packsCategoryControl = [NSSegmentedControl segmentedControlWithLabels:@[@"All", @"Tactile", @"Linear", @"Clicky"]
+    self.packsCategoryControl = [NSSegmentedControl segmentedControlWithLabels:@[@"All", @"Tactile", @"Linear", @"Clicky", @"Mouse"]
                                                                   trackingMode:NSSegmentSwitchTrackingSelectOne
                                                                         target:self
                                                                         action:@selector(packsFilterChanged:)];
     self.packsCategoryControl.selectedSegment = 0;
-    self.packsCategoryControl.frame = NSMakeRect(305, 13, 205, 26);
+    self.packsCategoryControl.frame = NSMakeRect(262, 13, 253, 26);
     [view addSubview:self.packsCategoryControl];
     
     // Count Label
@@ -1565,38 +1717,104 @@
     self.accessibilityFixBtn.action = @selector(fixAccessibilityClicked:);
     self.accessibilityFixBtn.autoresizingMask = NSViewMinXMargin;
     [permCard addSubview:self.accessibilityFixBtn];
-    
-    // 5. Hotkeys & Privacy
+
+    // 5. Utilities, Global Hotkeys & CLI
     nextY += 75 + 14;
-    FlippedCardView *aboutCard = [self cardContainerWithFrame:NSMakeRect(x, nextY, cardWidth, 155)];
+    FlippedCardView *utilitiesCard = [self cardContainerWithFrame:NSMakeRect(x, nextY, cardWidth, 182)];
+    self.utilitiesCard = utilitiesCard;
+    [container addSubview:utilitiesCard];
+
+    NSTextField *utilTitle = [self labelWithText:@"Utilities, Global Hotkeys & CLI" bold:YES fontSize:13];
+    utilTitle.frame = NSMakeRect(16, 14, 350, 18);
+    [utilitiesCard addSubview:utilTitle];
+
+    NSTextField *cleanLbl = [self labelWithText:@"Keyboard Cleaning Mode (lock keys while wiping down keyboard):" bold:NO fontSize:11.5];
+    cleanLbl.frame = NSMakeRect(20, 42, 320, 18);
+    [utilitiesCard addSubview:cleanLbl];
+
+    NSButton *cleanBtn = [[NSButton alloc] initWithFrame:NSMakeRect(352, 38, 125, 26)];
+    cleanBtn.title = @"🧼 Start Cleaning";
+    cleanBtn.bezelStyle = NSBezelStyleRounded;
+    cleanBtn.target = self;
+    cleanBtn.action = @selector(startCleaningModeClicked:);
+    cleanBtn.autoresizingMask = NSViewMinXMargin;
+    [utilitiesCard addSubview:cleanBtn];
+
+    NSTextField *muteHKLbl = [self labelWithText:@"Global Mute Shortcut:" bold:NO fontSize:11.5];
+    muteHKLbl.frame = NSMakeRect(20, 74, 170, 18);
+    [utilitiesCard addSubview:muteHKLbl];
+
+    self.muteShortcutBtn = [[NSButton alloc] initWithFrame:NSMakeRect(200, 70, 160, 26)];
+    self.muteShortcutBtn.bezelStyle = NSBezelStyleRounded;
+    self.muteShortcutBtn.target = self;
+    self.muteShortcutBtn.action = @selector(recordMuteShortcutClicked:);
+    [self.muteShortcutBtn setAccessibilityLabel:@"Global Mute Keyboard Shortcut"];
+    [utilitiesCard addSubview:self.muteShortcutBtn];
+
+    NSButton *clearMuteHK = [[NSButton alloc] initWithFrame:NSMakeRect(368, 70, 62, 26)];
+    clearMuteHK.title = @"Clear";
+    clearMuteHK.bezelStyle = NSBezelStyleRounded;
+    clearMuteHK.target = self;
+    clearMuteHK.action = @selector(clearMuteShortcutClicked:);
+    [utilitiesCard addSubview:clearMuteHK];
+
+    NSTextField *cleanHKLbl = [self labelWithText:@"Cleaning Mode Shortcut:" bold:NO fontSize:11.5];
+    cleanHKLbl.frame = NSMakeRect(20, 106, 170, 18);
+    [utilitiesCard addSubview:cleanHKLbl];
+
+    self.cleanShortcutBtn = [[NSButton alloc] initWithFrame:NSMakeRect(200, 102, 160, 26)];
+    self.cleanShortcutBtn.bezelStyle = NSBezelStyleRounded;
+    self.cleanShortcutBtn.target = self;
+    self.cleanShortcutBtn.action = @selector(recordCleanShortcutClicked:);
+    [self.cleanShortcutBtn setAccessibilityLabel:@"Cleaning Mode Keyboard Shortcut"];
+    [utilitiesCard addSubview:self.cleanShortcutBtn];
+
+    NSButton *clearCleanHK = [[NSButton alloc] initWithFrame:NSMakeRect(368, 102, 62, 26)];
+    clearCleanHK.title = @"Clear";
+    clearCleanHK.bezelStyle = NSBezelStyleRounded;
+    clearCleanHK.target = self;
+    clearCleanHK.action = @selector(clearCleanShortcutClicked:);
+    [utilitiesCard addSubview:clearCleanHK];
+
+    self.cliStatusLabel = [self labelWithText:@"CLI Controller (`clack`): Not linked in PATH" bold:NO fontSize:11.5];
+    self.cliStatusLabel.frame = NSMakeRect(20, 142, 315, 18);
+    [utilitiesCard addSubview:self.cliStatusLabel];
+
+    self.installCLIBtn = [[NSButton alloc] initWithFrame:NSMakeRect(342, 138, 135, 26)];
+    self.installCLIBtn.title = @"Install `clack` CLI";
+    self.installCLIBtn.bezelStyle = NSBezelStyleRounded;
+    self.installCLIBtn.target = self;
+    self.installCLIBtn.action = @selector(installCLIClicked:);
+    self.installCLIBtn.autoresizingMask = NSViewMinXMargin;
+    [utilitiesCard addSubview:self.installCLIBtn];
+    
+    // 6. Hotkeys & Privacy
+    nextY += 182 + 14;
+    FlippedCardView *aboutCard = [self cardContainerWithFrame:NSMakeRect(x, nextY, cardWidth, 135)];
     self.aboutCard = aboutCard;
     [container addSubview:aboutCard];
     
-    NSTextField *hotTitle = [self labelWithText:@"Keyboard Shortcuts & Local Guarantee" bold:YES fontSize:13];
-    hotTitle.frame = NSMakeRect(16, 14, 300, 18);
+    NSTextField *hotTitle = [self labelWithText:@"Local Privacy Guarantee & Community" bold:YES fontSize:13];
+    hotTitle.frame = NSMakeRect(16, 14, 340, 18);
     [aboutCard addSubview:hotTitle];
     
-    NSTextField *hk1 = [self labelWithText:@"• Toggle Mute Audio:  ⌘ ⇧ \\  (Cmd + Shift + Backslash)" bold:NO fontSize:11.5];
-    hk1.frame = NSMakeRect(20, 36, 400, 16);
-    [aboutCard addSubview:hk1];
-    
     NSTextField *hk2 = [self labelWithText:@"• Open Settings:  ⌘ ,  (Cmd + Comma)" bold:NO fontSize:11.5];
-    hk2.frame = NSMakeRect(20, 56, 400, 16);
+    hk2.frame = NSMakeRect(20, 36, 400, 16);
     [aboutCard addSubview:hk2];
     
     NSTextField *privText = [self labelWithText:@"🔒 100% Native Cocoa & CoreAudio. Zero telemetry, zero web bloat, <2.5MB RAM footprint." bold:NO fontSize:11];
     privText.textColor = [NSColor secondaryLabelColor];
-    privText.frame = NSMakeRect(20, 80, 450, 28);
+    privText.frame = NSMakeRect(20, 58, 450, 28);
     [aboutCard addSubview:privText];
     
-    NSButton *ghBtn = [[NSButton alloc] initWithFrame:NSMakeRect(18, 114, 130, 26)];
+    NSButton *ghBtn = [[NSButton alloc] initWithFrame:NSMakeRect(18, 94, 130, 26)];
     ghBtn.title = @"View on GitHub";
     ghBtn.bezelStyle = NSBezelStyleRounded;
     ghBtn.target = self;
     ghBtn.action = @selector(githubClicked:);
     [aboutCard addSubview:ghBtn];
     
-    NSButton *contribBtn = [[NSButton alloc] initWithFrame:NSMakeRect(156, 114, 125, 26)];
+    NSButton *contribBtn = [[NSButton alloc] initWithFrame:NSMakeRect(156, 94, 125, 26)];
     contribBtn.title = @"💖 Contribute";
     contribBtn.bezelStyle = NSBezelStyleRounded;
     contribBtn.target = self;
@@ -1650,12 +1868,50 @@
     
     self.toneSlider.floatValue = audio.toneBalance;
     [self updateToneLabelsForValue:audio.toneBalance];
+
+    // Mouse Soundpack / Profile
+    [self reloadMouseProfilePopUp];
+    if (audio.customMousePack) {
+        for (NSMenuItem *item in self.mouseProfilePopUp.itemArray) {
+            if ([item.representedObject isKindOfClass:[CustomSoundPack class]]) {
+                CustomSoundPack *p = (CustomSoundPack *)item.representedObject;
+                if ([p.name isEqualToString:audio.customMousePack.name]) {
+                    [self.mouseProfilePopUp selectItem:item];
+                    break;
+                }
+            }
+        }
+    } else {
+        for (NSMenuItem *item in self.mouseProfilePopUp.itemArray) {
+            if (!item.representedObject && item.tag == audio.currentMouseProfile) {
+                [self.mouseProfilePopUp selectItem:item];
+                break;
+            }
+        }
+    }
+
+    // Spatial Width, Pitch Variation, Music Aware, Headphone-Only, Output Device, Latency
+    self.spatialWidthSlider.floatValue = audio.spatialWidth;
+    self.spatialWidthSlider.enabled = audio.spatialAudioEnabled;
+    self.spatialWidthLabel.stringValue = [NSString stringWithFormat:@"%d%%", (int)roundf(audio.spatialWidth * 100.0f)];
+
+    self.pitchVarSlider.floatValue = audio.pitchVariation;
+    self.pitchVarLabel.stringValue = (audio.pitchVariation <= 0.002f) ? @"Off" : [NSString stringWithFormat:@"±%.0f%%", audio.pitchVariation * 100.0f];
+
+    AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
+    [self reloadOutputDevicePopUp];
+    [self.latencyTierPopUp selectItemAtIndex:adm.latencyTier];
+    self.perOutputVolumeCheck.state = adm.perOutputVolumeEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.idleSleepCheck.state = audio.idleSleepEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.musicAwareCheck.state = [MediaPlaybackMonitor sharedMonitor].musicAwareEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.headphoneOnlyCheck.state = adm.headphoneOnlyModeEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     
     // Audio toggles
     self.keyDownCheck.state = audio.keySoundsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.keyUpCheck.state = audio.keyUpSoundsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.mouseClickCheck.state = audio.mouseSoundsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.mouseScrollCheck.state = audio.scrollSoundsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
+    self.ignoreKeyRepeatsCheck.state = [InputMonitor sharedMonitor].ignoreKeyRepeatsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     // Dynamics & Haptics
     self.velocityDynamicsCheck.state = audio.velocityDynamicsEnabled ? NSControlStateValueOn : NSControlStateValueOff;
     self.forceClickCheck.state = audio.forceClickSoundEnabled ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1731,6 +1987,16 @@
         self.accessibilityStatusLabel.textColor = [NSColor systemOrangeColor];
         self.accessibilityFixBtn.hidden = NO;
     }
+
+    // Global Hotkeys & CLI Status
+    InputMonitor *im = [InputMonitor sharedMonitor];
+    if (self.recordingShortcutTarget != 1) {
+        self.muteShortcutBtn.title = [InputMonitor displayStringForKeyCode:im.muteShortcutKeyCode modifiers:im.muteShortcutModifiers];
+    }
+    if (self.recordingShortcutTarget != 2) {
+        self.cleanShortcutBtn.title = [InputMonitor displayStringForKeyCode:im.cleaningShortcutKeyCode modifiers:im.cleaningShortcutModifiers];
+    }
+    [self refreshCLIStatusLabel];
     
     // Live Sidebar Odometer
     NSUInteger count = delegate.sessionClackCount;
@@ -1791,6 +2057,7 @@
     self.generalSectionView = nil;
     self.packsTableView = nil;
     self.displayedPacks = nil;
+    [self stopShortcutRecording];
 }
 
 #pragma mark - Actions
@@ -1845,7 +2112,7 @@
 - (void)reloadProfilePopUp {
     [self.profilePopUp removeAllItems];
     
-    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].customPacks;
+    NSArray<CustomSoundPack *> *customPacks = [SoundPackManager sharedManager].keyboardPacks;
     if (customPacks.count > 0) {
         NSMenuItem *custHeader = [[NSMenuItem alloc] initWithTitle:@"-- STUDIO MECHANICAL SWITCH RECORDINGS --" action:nil keyEquivalent:@""];
         custHeader.enabled = NO;
@@ -2106,6 +2373,10 @@
     [[MenuBarController sharedController] updateStatusItem];
 }
 
+- (void)ignoreKeyRepeatsToggled:(NSButton *)sender {
+    [InputMonitor sharedMonitor].ignoreKeyRepeatsEnabled = (sender.state == NSControlStateValueOn);
+}
+
 - (void)muteModifiersToggled:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
     [AudioEngine sharedEngine].muteModifiers = on;
@@ -2116,8 +2387,256 @@
 - (void)spatialAudioToggled:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
     [AudioEngine sharedEngine].spatialAudioEnabled = on;
+    self.spatialWidthSlider.enabled = on;
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"spatialAudioEnabled"];
     [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)spatialWidthSliderChanged:(NSSlider *)sender {
+    float val = sender.floatValue;
+    [AudioEngine sharedEngine].spatialWidth = val;
+    self.spatialWidthLabel.stringValue = [NSString stringWithFormat:@"%d%%", (int)roundf(val * 100.0f)];
+}
+
+- (void)pitchVarSliderChanged:(NSSlider *)sender {
+    float val = sender.floatValue;
+    [AudioEngine sharedEngine].pitchVariation = val;
+    self.pitchVarLabel.stringValue = (val <= 0.002f) ? @"Off" : [NSString stringWithFormat:@"±%.0f%%", val * 100.0f];
+}
+
+- (void)musicAwareToggled:(NSButton *)sender {
+    BOOL on = (sender.state == NSControlStateValueOn);
+    [MediaPlaybackMonitor sharedMonitor].musicAwareEnabled = on;
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)headphoneOnlyToggled:(NSButton *)sender {
+    BOOL on = (sender.state == NSControlStateValueOn);
+    [AudioDeviceManager sharedManager].headphoneOnlyModeEnabled = on;
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)reloadOutputDevicePopUp {
+    [self.outputDevicePopUp removeAllItems];
+    NSMenuItem *defItem = [[NSMenuItem alloc] initWithTitle:@"System Default" action:nil keyEquivalent:@""];
+    defItem.representedObject = @"";
+    [self.outputDevicePopUp.menu addItem:defItem];
+    [self.outputDevicePopUp.menu addItem:[NSMenuItem separatorItem]];
+
+    AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
+    NSMenuItem *selected = defItem;
+    for (AudioOutputDeviceInfo *dev in adm.availableOutputDevices) {
+        NSString *prefix = dev.isHeadphones ? @"🎧 " : @"🔊 ";
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[prefix stringByAppendingString:dev.name] action:nil keyEquivalent:@""];
+        item.representedObject = dev.uid;
+        [self.outputDevicePopUp.menu addItem:item];
+        if (adm.selectedDeviceUID.length > 0 && [adm.selectedDeviceUID isEqualToString:dev.uid]) {
+            selected = item;
+        }
+    }
+    [self.outputDevicePopUp selectItem:selected];
+}
+
+- (void)outputDeviceChanged:(NSPopUpButton *)sender {
+    NSString *uid = sender.selectedItem.representedObject;
+    [AudioDeviceManager sharedManager].selectedDeviceUID = (uid.length > 0) ? uid : nil;
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)latencyTierChanged:(NSPopUpButton *)sender {
+    [AudioDeviceManager sharedManager].latencyTier = (ClackityLatencyTier)sender.indexOfSelectedItem;
+}
+
+- (void)perOutputVolumeToggled:(NSButton *)sender {
+    [AudioDeviceManager sharedManager].perOutputVolumeEnabled = (sender.state == NSControlStateValueOn);
+}
+
+- (void)idleSleepToggled:(NSButton *)sender {
+    [AudioEngine sharedEngine].idleSleepEnabled = (sender.state == NSControlStateValueOn);
+}
+
+- (void)audioDeviceDidChangeNotification:(NSNotification *)note {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!self.window) return;
+        [self syncUIFromState];
+    });
+}
+
+- (void)reloadMouseProfilePopUp {
+    [self.mouseProfilePopUp removeAllItems];
+    NSArray<CustomSoundPack *> *mPacks = [SoundPackManager sharedManager].mousePacks;
+    if (mPacks.count > 0) {
+        NSMenuItem *hdr = [[NSMenuItem alloc] initWithTitle:@"-- CUSTOM / STUDIO MOUSE PACKS --" action:nil keyEquivalent:@""];
+        hdr.enabled = NO;
+        [self.mouseProfilePopUp.menu addItem:hdr];
+        for (CustomSoundPack *p in mPacks) {
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"🖱️ %@", p.name] action:nil keyEquivalent:@""];
+            item.representedObject = p;
+            [self.mouseProfilePopUp.menu addItem:item];
+        }
+        [self.mouseProfilePopUp.menu addItem:[NSMenuItem separatorItem]];
+    }
+    NSMenuItem *synthHdr = [[NSMenuItem alloc] initWithTitle:@"-- SYNTHESIZED MOUSE SWITCHES --" action:nil keyEquivalent:@""];
+    synthHdr.enabled = NO;
+    [self.mouseProfilePopUp.menu addItem:synthHdr];
+    for (NSNumber *num in [SoundSynthesizer allMouseProfiles]) {
+        ClackityMouseProfile prof = (ClackityMouseProfile)num.integerValue;
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:[SoundSynthesizer nameForMouseProfile:prof] action:nil keyEquivalent:@""];
+        item.tag = prof;
+        [self.mouseProfilePopUp.menu addItem:item];
+    }
+}
+
+- (void)mouseProfileChanged:(NSPopUpButton *)sender {
+    NSMenuItem *selected = sender.selectedItem;
+    if (!selected) return;
+    AudioEngine *audio = [AudioEngine sharedEngine];
+    if ([selected.representedObject isKindOfClass:[CustomSoundPack class]]) {
+        CustomSoundPack *pack = (CustomSoundPack *)selected.representedObject;
+        audio.customMousePack = pack;
+        [[NSUserDefaults standardUserDefaults] setObject:pack.name forKey:@"selectedMousePack"];
+    } else {
+        audio.customMousePack = nil;
+        audio.currentMouseProfile = (ClackityMouseProfile)selected.tag;
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"selectedMousePack"];
+    }
+    [[MenuBarController sharedController] updateStatusItem];
+    [audio playMouseClick:NO isUp:NO];
+}
+
+- (void)testMouseClicked:(id)sender {
+    [[AudioEngine sharedEngine] playMouseClick:NO isUp:NO];
+}
+
+- (void)startCleaningModeClicked:(id)sender {
+    AppDelegate *del = (AppDelegate *)[NSApp delegate];
+    [del setCleaningModeEnabled:YES];
+}
+
+- (void)stopShortcutRecording {
+    if (self.shortcutMonitor) {
+        [NSEvent removeMonitor:self.shortcutMonitor];
+        self.shortcutMonitor = nil;
+    }
+    self.recordingShortcutTarget = 0;
+    [InputMonitor sharedMonitor].ignoreShortcutsTemporarily = NO;
+}
+
+- (void)beginRecordingShortcutForTarget:(NSInteger)target button:(NSButton *)btn {
+    [self stopShortcutRecording];
+    self.recordingShortcutTarget = target;
+    [InputMonitor sharedMonitor].ignoreShortcutsTemporarily = YES;
+    btn.title = @"Press shortcut… (⎋ cancel)";
+
+    __weak typeof(self) weakSelf = self;
+    self.shortcutMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent * _Nullable(NSEvent *event) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) return event;
+
+        if (event.keyCode == 53) { // Escape cancels recording
+            [strongSelf stopShortcutRecording];
+            [strongSelf syncUIFromState];
+            return nil;
+        }
+
+        NSUInteger mods = [InputMonitor normalizedModifierMask:event.modifierFlags];
+        if (mods == 0) {
+            NSBeep();
+            return nil;
+        }
+
+        InputMonitor *im = [InputMonitor sharedMonitor];
+        if (target == 1) {
+            im.muteShortcutKeyCode = event.keyCode;
+            im.muteShortcutModifiers = mods;
+        } else if (target == 2) {
+            im.cleaningShortcutKeyCode = event.keyCode;
+            im.cleaningShortcutModifiers = mods;
+        }
+        [strongSelf stopShortcutRecording];
+        [strongSelf syncUIFromState];
+        [[MenuBarController sharedController] updateStatusItem];
+        return nil;
+    }];
+}
+
+- (void)recordMuteShortcutClicked:(NSButton *)sender {
+    [self beginRecordingShortcutForTarget:1 button:sender];
+}
+
+- (void)recordCleanShortcutClicked:(NSButton *)sender {
+    [self beginRecordingShortcutForTarget:2 button:sender];
+}
+
+- (void)clearMuteShortcutClicked:(id)sender {
+    [self stopShortcutRecording];
+    [InputMonitor sharedMonitor].muteShortcutKeyCode = -1;
+    [InputMonitor sharedMonitor].muteShortcutModifiers = 0;
+    [self syncUIFromState];
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)clearCleanShortcutClicked:(id)sender {
+    [self stopShortcutRecording];
+    [InputMonitor sharedMonitor].cleaningShortcutKeyCode = -1;
+    [InputMonitor sharedMonitor].cleaningShortcutModifiers = 0;
+    [self syncUIFromState];
+    [[MenuBarController sharedController] updateStatusItem];
+}
+
+- (void)refreshCLIStatusLabel {
+    NSString *usrBin = @"/usr/local/bin/clack";
+    NSString *homeBin = [NSHomeDirectory() stringByAppendingPathComponent:@".local/bin/clack"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if ([fm fileExistsAtPath:usrBin]) {
+        self.cliStatusLabel.stringValue = @"CLI (`clack`): Linked at /usr/local/bin/clack";
+        self.installCLIBtn.title = @"Re-link `clack`";
+    } else if ([fm fileExistsAtPath:homeBin]) {
+        self.cliStatusLabel.stringValue = @"CLI (`clack`): Linked at ~/.local/bin/clack";
+        self.installCLIBtn.title = @"Re-link `clack`";
+    } else {
+        self.cliStatusLabel.stringValue = @"CLI Controller (`clack`): Not linked in PATH";
+        self.installCLIBtn.title = @"Install `clack` CLI";
+    }
+}
+
+- (void)installCLIClicked:(id)sender {
+    NSString *bundledCLI = [[NSBundle mainBundle] pathForAuxiliaryExecutable:@"clack"] ?: [[[NSBundle mainBundle] bundlePath] stringByAppendingPathComponent:@"Contents/MacOS/clack"];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (![fm isExecutableFileAtPath:bundledCLI]) {
+        NSAlert *err = [[NSAlert alloc] init];
+        err.messageText = @"CLI Binary Not Found";
+        err.informativeText = @"Please build or install Clackity.app first so Contents/MacOS/clack is present.";
+        [err runModal];
+        return;
+    }
+
+    NSString *target = @"/usr/local/bin/clack";
+    [fm createDirectoryAtPath:@"/usr/local/bin" withIntermediateDirectories:YES attributes:nil error:nil];
+    [fm removeItemAtPath:target error:nil];
+    NSError *linkErr = nil;
+    if ([fm createSymbolicLinkAtPath:target withDestinationPath:bundledCLI error:&linkErr]) {
+        [self refreshCLIStatusLabel];
+        return;
+    }
+
+    // Fallback to ~/.local/bin/clack if /usr/local/bin requires root
+    NSString *localBinDir = [NSHomeDirectory() stringByAppendingPathComponent:@".local/bin"];
+    [fm createDirectoryAtPath:localBinDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *localTarget = [localBinDir stringByAppendingPathComponent:@"clack"];
+    [fm removeItemAtPath:localTarget error:nil];
+    if ([fm createSymbolicLinkAtPath:localTarget withDestinationPath:bundledCLI error:&linkErr]) {
+        [self refreshCLIStatusLabel];
+        NSAlert *info = [[NSAlert alloc] init];
+        info.messageText = @"Installed `clack` to ~/.local/bin/clack";
+        info.informativeText = @"Ensure ~/.local/bin is in your shell PATH to run `clack` from anywhere.";
+        [info runModal];
+    } else {
+        NSAlert *err = [[NSAlert alloc] init];
+        err.messageText = @"Unable to Link CLI";
+        err.informativeText = linkErr.localizedDescription ?: @"Permission denied.";
+        [err runModal];
+    }
 }
 
 - (void)meetingMuteToggled:(NSButton *)sender {
@@ -2322,11 +2841,14 @@
     
     CGFloat nextY = 249 + appCardH + 14;
     self.permCard.frame = NSMakeRect(x, nextY, cardWidth, 75);
-    
+
     nextY += 75 + 14;
-    self.aboutCard.frame = NSMakeRect(x, nextY, cardWidth, 155);
+    self.utilitiesCard.frame = NSMakeRect(x, nextY, cardWidth, 182);
     
-    CGFloat totalH = nextY + 155 + 25;
+    nextY += 182 + 14;
+    self.aboutCard.frame = NSMakeRect(x, nextY, cardWidth, 135);
+    
+    CGFloat totalH = nextY + 135 + 25;
     self.generalSectionView.frame = NSMakeRect(0, 0, 535, totalH);
 }
 
@@ -2522,6 +3044,7 @@
     if (catIdx == 1) cat = @"Tactile";
     else if (catIdx == 2) cat = @"Linear";
     else if (catIdx == 3) cat = @"Clicky";
+    else if (catIdx == 4) cat = @"Mouse";
     
     self.displayedPacks = [manager filteredPacksWithQuery:search categoryType:cat];
     self.packsCountLabel.stringValue = [NSString stringWithFormat:@"Showing %lu community switch packs", (unsigned long)self.displayedPacks.count];

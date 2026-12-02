@@ -1,0 +1,63 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "clackity",
+  "title": "Clackity",
+  "description": "Control Clackity mechanical keyboard & mouse sounds, haptics, cleaning mode, and soundpacks directly from Raycast.",
+  "icon": "icon.png",
+  "author": "jojoyboy",
+  "license": "GPL-3.0",
+  "platforms": ["macOS"],
+  "categories": ["Audio", "Productivity", "System"],
+  "commands": [
+    {
+      "name": "select-soundpack",
+      "title": "Switch Keyboard Soundpack",
+      "description": "Browse and switch active keyboard soundpacks or synthesized switches",
+      "mode": "view"
+    },
+    {
+      "name": "select-mousepack",
+      "title": "Switch Mouse Soundpack",
+      "description": "Browse and switch independent mouse click soundpacks",
+      "mode": "view"
+    },
+    {
+      "name": "toggle-mute",
+      "title": "Toggle Clackity Mute",
+      "description": "Mute or unmute Clackity keyboard sounds",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-cleaning-mode",
+      "title": "Toggle Keyboard Cleaning Mode",
+      "description": "Lock keyboard input temporarily while keeping mouse/trackpad active",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-headphone-only",
+      "title": "Toggle Headphone-Only Mode",
+      "description": "Automatically mute when headphones are disconnected",
+      "mode": "no-view"
+    },
+    {
+      "name": "toggle-music-aware",
+      "title": "Toggle Music Aware Auto-Mute",
+      "description": "Automatically mute typing sounds while media plays",
+      "mode": "no-view"
+    },
+    {
+      "name": "status",
+      "title": "Clackity Status",
+      "description": "Inspect live active switch, mousepack, output device, and WPM",
+      "mode": "view"
+    }
+  ],
+  "dependencies": {
+    "@raycast/api": "^1.80.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/react": "^18.0.0",
+    "typescript": "^5.0.0"
+  }
+}

@@ -3,6 +3,8 @@
 #import "SoundSynthesizer.h"
 #import "SoundPackManager.h"
 
+NS_ASSUME_NONNULL_BEGIN
+
 typedef NS_ENUM(NSInteger, ClackityRoomAcousticPreset) {
     ClackityRoomAcousticDirect = 0,       // Dry / Direct close mic
     ClackityRoomAcousticHardwoodDesk = 1, // Hardwood Desk reflection (Close Boundary)
@@ -13,7 +15,10 @@ typedef NS_ENUM(NSInteger, ClackityRoomAcousticPreset) {
 @interface AudioEngine : NSObject
 
 @property (nonatomic, assign) ClackitySoundProfile currentProfile;
-@property (nonatomic, strong) CustomSoundPack *customPack;
+@property (nonatomic, strong, nullable) CustomSoundPack *customPack;
+@property (nonatomic, assign) ClackityMouseProfile currentMouseProfile;
+@property (nonatomic, strong, nullable) CustomSoundPack *customMousePack;
+
 @property (nonatomic, assign) float masterVolume;
 @property (nonatomic, assign) BOOL keySoundsEnabled;
 @property (nonatomic, assign) BOOL keyUpSoundsEnabled;
@@ -21,11 +26,22 @@ typedef NS_ENUM(NSInteger, ClackityRoomAcousticPreset) {
 @property (nonatomic, assign) BOOL scrollSoundsEnabled;
 @property (nonatomic, assign) BOOL muteModifiers;
 @property (nonatomic, assign) BOOL spatialAudioEnabled;
+@property (nonatomic, assign) float spatialWidth;    // 0.0 (Center) to 2.0 (Ultra-Wide), default 1.0
+@property (nonatomic, assign) float pitchVariation;  // 0.0 to 0.20 (+/- random pitch shift), default 0.03
+
 @property (nonatomic, assign) BOOL isMeetingMuted;
 @property (nonatomic, assign) BOOL isGamingMuted;
+@property (nonatomic, assign) BOOL isMusicMuted;
+@property (nonatomic, assign) BOOL isCleaningMuted;
+@property (nonatomic, readonly) BOOL isHeadphoneMuted;
+@property (nonatomic, readonly) BOOL isEffectivelyMuted;
+
 @property (nonatomic, assign) float toneBalance; // -1.0 (Thock / PE Foam) to +1.0 (Clack / Brass Plate)
 @property (nonatomic, assign) BOOL velocityDynamicsEnabled;
 @property (nonatomic, assign) BOOL forceClickSoundEnabled;
+@property (nonatomic, assign) BOOL idleSleepEnabled;
+@property (nonatomic, readonly) BOOL isEngineSleeping;
+
 @property (nonatomic, assign) BOOL typewriterModeEnabled;
 @property (nonatomic, assign) BOOL typewriterBellEnabled;
 @property (nonatomic, assign) BOOL typewriterRatchetEnabled;
@@ -43,6 +59,7 @@ typedef NS_ENUM(NSInteger, ClackityRoomAcousticPreset) {
 
 - (void)start;
 - (void)stop;
+- (void)applyAudioDeviceAndLatencySettings;
 
 - (void)playKeyWithCategory:(ClackityKeyCategory)category keyCode:(int64_t)keyCode isKeyUp:(BOOL)isKeyUp;
 - (void)playKeyWithCategory:(ClackityKeyCategory)category isKeyUp:(BOOL)isKeyUp;
@@ -56,5 +73,8 @@ typedef NS_ENUM(NSInteger, ClackityRoomAcousticPreset) {
 - (void)toggleMute;
 
 - (void)reloadBuffers;
+- (void)reloadMouseBuffers;
 
 @end
+
+NS_ASSUME_NONNULL_END

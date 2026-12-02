@@ -539,4 +539,114 @@ typedef struct {
     return buffer;
 }
 
+#pragma mark - Dedicated Mouse Profile Synthesis
+
++ (NSArray<NSNumber *> *)allMouseProfiles {
+    return @[
+        @(ClackityMouseProfileMicroswitch),
+        @(ClackityMouseProfileOpticalGaming),
+        @(ClackityMouseProfileSilentStudio),
+        @(ClackityMouseProfileVintageTrackball)
+    ];
+}
+
++ (NSString *)nameForMouseProfile:(ClackityMouseProfile)profile {
+    switch (profile) {
+        case ClackityMouseProfileMicroswitch:      return @"Classic Microswitch (Crisp)";
+        case ClackityMouseProfileOpticalGaming:    return @"Omron Optical Gaming (Snappy)";
+        case ClackityMouseProfileSilentStudio:     return @"Kailh Silent Studio (Muted)";
+        case ClackityMouseProfileVintageTrackball: return @"Vintage Trackball (Deep Click)";
+    }
+}
+
++ (NSString *)subtitleForMouseProfile:(ClackityMouseProfile)profile {
+    switch (profile) {
+        case ClackityMouseProfileMicroswitch:      return @"Balanced mechanical mouse microswitch click and scroll detent";
+        case ClackityMouseProfileOpticalGaming:    return @"Sharp, high-speed optical gaming switch actuation";
+        case ClackityMouseProfileSilentStudio:     return @"Cushioned silent microswitch for quiet workspaces";
+        case ClackityMouseProfileVintageTrackball: return @"Heavy resonant retro mouse and trackball switch";
+    }
+}
+
++ (AVAudioPCMBuffer *)bufferForMouseProfile:(ClackityMouseProfile)mouseProfile
+                                   category:(ClackityKeyCategory)category
+                                    isKeyUp:(BOOL)isKeyUp
+                                  variation:(NSInteger)variation {
+    const double sampleRate = 44100.0;
+    SwitchAcoustics a = {0};
+
+    switch (category) {
+        case ClackityKeyCategoryMouseLeft:
+            a.fPlate = 1350.0; a.aPlate = 0.50; a.dPlate = 180.0;
+            a.fCap   = 2900.0; a.aCap   = 0.40; a.dCap   = 220.0;
+            a.fStem  = 4800.0; a.aStem  = 0.25; a.dStem  = 260.0;
+            a.noiseGain = 0.22; a.noiseDecay = 240.0;
+            a.duration = 0.024; a.masterGain = 0.72;
+            break;
+        case ClackityKeyCategoryMouseRight:
+            a.fPlate = 1120.0; a.aPlate = 0.50; a.dPlate = 170.0;
+            a.fCap   = 2400.0; a.aCap   = 0.40; a.dCap   = 210.0;
+            a.fStem  = 4100.0; a.aStem  = 0.25; a.dStem  = 250.0;
+            a.noiseGain = 0.22; a.noiseDecay = 240.0;
+            a.duration = 0.026; a.masterGain = 0.68;
+            break;
+        case ClackityKeyCategoryMouseScroll:
+        default:
+            a.fPlate = 1750.0; a.aPlate = 0.40; a.dPlate = 240.0;
+            a.fCap   = 3600.0; a.aCap   = 0.30; a.dCap   = 280.0;
+            a.fStem  = 5400.0; a.aStem  = 0.15; a.dStem  = 300.0;
+            a.noiseGain = 0.18; a.noiseDecay = 300.0;
+            a.duration = 0.014; a.masterGain = 0.45;
+            break;
+    }
+
+    switch (mouseProfile) {
+        case ClackityMouseProfileOpticalGaming:
+            a.fPlate *= 1.24; a.fCap *= 1.28; a.fStem *= 1.18;
+            a.dPlate *= 1.25; a.noiseGain *= 1.15; a.masterGain *= 1.08;
+            break;
+        case ClackityMouseProfileSilentStudio:
+            a.fPlate *= 0.62; a.fCap *= 0.55; a.fStem *= 0.48;
+            a.dPlate *= 1.45; a.noiseGain *= 0.45; a.masterGain *= 0.60;
+            break;
+        case ClackityMouseProfileVintageTrackball:
+            a.fPlate *= 0.74; a.fCap *= 0.78; a.fStem *= 0.72;
+            a.dPlate *= 0.75; a.duration *= 1.35; a.masterGain *= 1.12;
+            break;
+        case ClackityMouseProfileMicroswitch:
+        default:
+            break;
+    }
+
+    if (isKeyUp) {
+        a.fPlate *= 1.30; a.fCap *= 1.25; a.fStem *= 1.20;
+        a.aPlate *= 0.42; a.aCap *= 0.60; a.masterGain *= 0.62;
+        a.duration *= 0.68; a.dPlate *= 1.30;
+    }
+
+    double pitchMultiplier = 1.0 + ((double)variation - 1.5) * 0.024;
+    a.fPlate *= pitchMultiplier;
+    a.fCap   *= pitchMultiplier;
+    a.fStem  *= pitchMultiplier;
+
+    AVAudioFormat *format = [[AVAudioFormat alloc] initStandardFormatWithSampleRate:sampleRate channels:1];
+    AVAudioFrameCount frameCount = (AVAudioFrameCount)(sampleRate * a.duration);
+    AVAudioPCMBuffer *buffer = [[AVAudioPCMBuffer alloc] initWithPCMFormat:format frameCapacity:frameCount];
+    buffer.frameLength = frameCount;
+
+    float *channelData = buffer.floatChannelData[0];
+    for (AVAudioFrameCount i = 0; i < frameCount; i++) {
+        double t = (double)i / sampleRate;
+        double attack = (t < 0.0005) ? (t / 0.0005) : 1.0;
+        double sPlate = a.aPlate * exp(-t * a.dPlate) * sin(2.0 * M_PI * a.fPlate * t);
+        double sCap   = a.aCap   * exp(-t * a.dCap)   * sin(2.0 * M_PI * a.fCap * t);
+        double sStem  = a.aStem  * exp(-t * a.dStem)  * sin(2.0 * M_PI * a.fStem * t);
+        double nRand  = ((double)arc4random() / 0x7FFFFFFF) * 2.0 - 1.0;
+        double sNoise = a.noiseGain * exp(-t * a.noiseDecay) * nRand;
+        double sample = attack * (sPlate + sCap + sStem + sNoise) * a.masterGain;
+        channelData[i] = (float)tanh(sample * 0.85);
+    }
+    return buffer;
+}
+
 @end
