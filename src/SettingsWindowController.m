@@ -1622,62 +1622,29 @@
     CGFloat labelW = 205;
     CGFloat popX = 225;
     CGFloat popW = cardWidth - popX - 20;
-    
-    // Code
-    NSTextField *c1 = [self labelWithText:@"💻 Code & Terminals:" bold:NO fontSize:11.5];
-    c1.frame = NSMakeRect(20, rowY + 3, labelW, 18);
-    [appCard addSubview:c1];
-    self.codeProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
-    self.codeProfilePopUp.target = self;
-    self.codeProfilePopUp.action = @selector(codeProfileChanged:);
-    self.codeProfilePopUp.autoresizingMask = NSViewWidthSizable;
-    [appCard addSubview:self.codeProfilePopUp];
-    
-    rowY += rowSpacing;
-    // Writing
-    NSTextField *c2 = [self labelWithText:@"✍️ Writing & Documentation:" bold:NO fontSize:11.5];
-    c2.frame = NSMakeRect(20, rowY + 3, labelW, 18);
-    [appCard addSubview:c2];
-    self.writingProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
-    self.writingProfilePopUp.target = self;
-    self.writingProfilePopUp.action = @selector(writingProfileChanged:);
-    self.writingProfilePopUp.autoresizingMask = NSViewWidthSizable;
-    [appCard addSubview:self.writingProfilePopUp];
-    
-    rowY += rowSpacing;
-    // Chat
-    NSTextField *c3 = [self labelWithText:@"💬 Chat & Meetings:" bold:NO fontSize:11.5];
-    c3.frame = NSMakeRect(20, rowY + 3, labelW, 18);
-    [appCard addSubview:c3];
-    self.chatProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
-    self.chatProfilePopUp.target = self;
-    self.chatProfilePopUp.action = @selector(chatProfileChanged:);
-    self.chatProfilePopUp.autoresizingMask = NSViewWidthSizable;
-    [appCard addSubview:self.chatProfilePopUp];
-    
-    rowY += rowSpacing;
-    // Browser
-    NSTextField *c4 = [self labelWithText:@"🌐 Web Browsing:" bold:NO fontSize:11.5];
-    c4.frame = NSMakeRect(20, rowY + 3, labelW, 18);
-    [appCard addSubview:c4];
-    self.browserProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
-    self.browserProfilePopUp.target = self;
-    self.browserProfilePopUp.action = @selector(browserProfileChanged:);
-    self.browserProfilePopUp.autoresizingMask = NSViewWidthSizable;
-    [appCard addSubview:self.browserProfilePopUp];
-    
-    rowY += rowSpacing;
-    // Default
-    NSTextField *c5 = [self labelWithText:@"🏠 Default / Other Apps:" bold:NO fontSize:11.5];
-    c5.frame = NSMakeRect(20, rowY + 3, labelW, 18);
-    [appCard addSubview:c5];
-    self.defaultProfilePopUp = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
-    self.defaultProfilePopUp.target = self;
-    self.defaultProfilePopUp.action = @selector(defaultProfileChanged:);
-    self.defaultProfilePopUp.autoresizingMask = NSViewWidthSizable;
-    [appCard addSubview:self.defaultProfilePopUp];
-    
-    rowY += 34;
+
+    NSArray *catSpecs = @[
+        @{@"label": @"💻 Code & Terminals:", @"cat": ClackityAppProfileCategoryCode, @"ivar": @"codeProfilePopUp"},
+        @{@"label": @"✍️ Writing & Documentation:", @"cat": ClackityAppProfileCategoryWriting, @"ivar": @"writingProfilePopUp"},
+        @{@"label": @"💬 Chat & Meetings:", @"cat": ClackityAppProfileCategoryChat, @"ivar": @"chatProfilePopUp"},
+        @{@"label": @"🌐 Web Browsing:", @"cat": ClackityAppProfileCategoryBrowser, @"ivar": @"browserProfilePopUp"},
+        @{@"label": @"🏠 Default / Other Apps:", @"cat": ClackityAppProfileCategoryDefault, @"ivar": @"defaultProfilePopUp"}
+    ];
+    for (NSDictionary *spec in catSpecs) {
+        NSTextField *lbl = [self labelWithText:spec[@"label"] bold:NO fontSize:11.5];
+        lbl.frame = NSMakeRect(20, rowY + 3, labelW, 18);
+        [appCard addSubview:lbl];
+
+        NSPopUpButton *pop = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(popX, rowY, popW, 25) pullsDown:NO];
+        pop.identifier = spec[@"cat"];
+        pop.target = self;
+        pop.action = @selector(categoryProfileChanged:);
+        pop.autoresizingMask = NSViewWidthSizable;
+        [appCard addSubview:pop];
+        [self setValue:pop forKey:spec[@"ivar"]];
+        rowY += rowSpacing;
+    }
+    rowY += 6;
     // Custom Overrides Sub-header
     NSTextField *custHdr = [self labelWithText:@"Custom Application Overrides:" bold:YES fontSize:11.5];
     custHdr.frame = NSMakeRect(20, rowY + 3, 220, 18);
@@ -1746,16 +1713,18 @@
 
     self.muteShortcutBtn = [[NSButton alloc] initWithFrame:NSMakeRect(200, 70, 160, 26)];
     self.muteShortcutBtn.bezelStyle = NSBezelStyleRounded;
+    self.muteShortcutBtn.tag = 1;
     self.muteShortcutBtn.target = self;
-    self.muteShortcutBtn.action = @selector(recordMuteShortcutClicked:);
+    self.muteShortcutBtn.action = @selector(recordShortcutClicked:);
     [self.muteShortcutBtn setAccessibilityLabel:@"Global Mute Keyboard Shortcut"];
     [utilitiesCard addSubview:self.muteShortcutBtn];
 
     NSButton *clearMuteHK = [[NSButton alloc] initWithFrame:NSMakeRect(368, 70, 62, 26)];
     clearMuteHK.title = @"Clear";
     clearMuteHK.bezelStyle = NSBezelStyleRounded;
+    clearMuteHK.tag = 1;
     clearMuteHK.target = self;
-    clearMuteHK.action = @selector(clearMuteShortcutClicked:);
+    clearMuteHK.action = @selector(clearShortcutClicked:);
     [utilitiesCard addSubview:clearMuteHK];
 
     NSTextField *cleanHKLbl = [self labelWithText:@"Cleaning Mode Shortcut:" bold:NO fontSize:11.5];
@@ -1764,16 +1733,18 @@
 
     self.cleanShortcutBtn = [[NSButton alloc] initWithFrame:NSMakeRect(200, 102, 160, 26)];
     self.cleanShortcutBtn.bezelStyle = NSBezelStyleRounded;
+    self.cleanShortcutBtn.tag = 2;
     self.cleanShortcutBtn.target = self;
-    self.cleanShortcutBtn.action = @selector(recordCleanShortcutClicked:);
+    self.cleanShortcutBtn.action = @selector(recordShortcutClicked:);
     [self.cleanShortcutBtn setAccessibilityLabel:@"Cleaning Mode Keyboard Shortcut"];
     [utilitiesCard addSubview:self.cleanShortcutBtn];
 
     NSButton *clearCleanHK = [[NSButton alloc] initWithFrame:NSMakeRect(368, 102, 62, 26)];
     clearCleanHK.title = @"Clear";
     clearCleanHK.bezelStyle = NSBezelStyleRounded;
+    clearCleanHK.tag = 2;
     clearCleanHK.target = self;
-    clearCleanHK.action = @selector(clearCleanShortcutClicked:);
+    clearCleanHK.action = @selector(clearShortcutClicked:);
     [utilitiesCard addSubview:clearCleanHK];
 
     self.cliStatusLabel = [self labelWithText:@"CLI Controller (`clack`): Not linked in PATH" bold:NO fontSize:11.5];
@@ -2065,7 +2036,7 @@
 - (void)handleCardSelection:(SwitchCardView *)card {
     AudioEngine *audio = [AudioEngine sharedEngine];
     if (card.isCustomPack) {
-        for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
+        for (CustomSoundPack *pack in [SoundPackManager sharedManager].keyboardPacks) {
             if ([pack.name isEqualToString:card.packName]) {
                 audio.customPack = pack;
                 audio.currentProfile = ClackitySoundProfileHolyPanda;
@@ -2077,30 +2048,6 @@
         audio.customPack = nil;
         audio.currentProfile = card.soundProfile;
         [[NSUserDefaults standardUserDefaults] setInteger:card.soundProfile forKey:@"selectedProfile"];
-        [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"selectedCustomPack"];
-    }
-    
-    [self syncUIFromState];
-    [[MenuBarController sharedController] updateStatusItem];
-    [audio playKeyWithCategory:ClackityKeyCategoryEnter isKeyUp:NO];
-}
-
-- (void)handleSwitchSelection:(NSInteger)tag {
-    AudioEngine *audio = [AudioEngine sharedEngine];
-    
-    if (tag == 100 || tag == 101 || tag == 102) {
-        NSString *match = (tag == 100) ? @"Holy Panda" : (tag == 101 ? @"NovelKeys Cream" : @"Tealios");
-        for (CustomSoundPack *pack in [SoundPackManager sharedManager].customPacks) {
-            if ([pack.name containsString:match]) {
-                audio.customPack = pack;
-                [[NSUserDefaults standardUserDefaults] setObject:pack.name forKey:@"selectedCustomPack"];
-                break;
-            }
-        }
-    } else {
-        audio.customPack = nil;
-        audio.currentProfile = (ClackitySoundProfile)tag;
-        [[NSUserDefaults standardUserDefaults] setInteger:tag forKey:@"selectedProfile"];
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"selectedCustomPack"];
     }
     
@@ -2560,26 +2507,20 @@
     }];
 }
 
-- (void)recordMuteShortcutClicked:(NSButton *)sender {
-    [self beginRecordingShortcutForTarget:1 button:sender];
+- (void)recordShortcutClicked:(NSButton *)sender {
+    [self beginRecordingShortcutForTarget:sender.tag button:sender];
 }
 
-- (void)recordCleanShortcutClicked:(NSButton *)sender {
-    [self beginRecordingShortcutForTarget:2 button:sender];
-}
-
-- (void)clearMuteShortcutClicked:(id)sender {
+- (void)clearShortcutClicked:(NSButton *)sender {
     [self stopShortcutRecording];
-    [InputMonitor sharedMonitor].muteShortcutKeyCode = -1;
-    [InputMonitor sharedMonitor].muteShortcutModifiers = 0;
-    [self syncUIFromState];
-    [[MenuBarController sharedController] updateStatusItem];
-}
-
-- (void)clearCleanShortcutClicked:(id)sender {
-    [self stopShortcutRecording];
-    [InputMonitor sharedMonitor].cleaningShortcutKeyCode = -1;
-    [InputMonitor sharedMonitor].cleaningShortcutModifiers = 0;
+    InputMonitor *im = [InputMonitor sharedMonitor];
+    if (sender.tag == 1) {
+        im.muteShortcutKeyCode = -1;
+        im.muteShortcutModifiers = 0;
+    } else if (sender.tag == 2) {
+        im.cleaningShortcutKeyCode = -1;
+        im.cleaningShortcutModifiers = 0;
+    }
     [self syncUIFromState];
     [[MenuBarController sharedController] updateStatusItem];
 }
@@ -2702,25 +2643,14 @@
     [self populateSwitchPopUp:self.defaultProfilePopUp selectedTitle:[mgr profileForCategory:ClackityAppProfileCategoryDefault]];
 }
 
-- (void)codeProfileChanged:(NSPopUpButton *)sender {
-    [[AppProfileManager sharedManager] setProfile:sender.titleOfSelectedItem forCategory:ClackityAppProfileCategoryCode];
-}
-
-- (void)writingProfileChanged:(NSPopUpButton *)sender {
-    [[AppProfileManager sharedManager] setProfile:sender.titleOfSelectedItem forCategory:ClackityAppProfileCategoryWriting];
-}
-
-- (void)chatProfileChanged:(NSPopUpButton *)sender {
-    [[AppProfileManager sharedManager] setProfile:sender.titleOfSelectedItem forCategory:ClackityAppProfileCategoryChat];
-}
-
-- (void)browserProfileChanged:(NSPopUpButton *)sender {
-    [[AppProfileManager sharedManager] setProfile:sender.titleOfSelectedItem forCategory:ClackityAppProfileCategoryBrowser];
-}
-
-- (void)defaultProfileChanged:(NSPopUpButton *)sender {
-    [[AppProfileManager sharedManager] setProfile:sender.titleOfSelectedItem forCategory:ClackityAppProfileCategoryDefault];
-    [AppProfileManager sharedManager].globalDefaultSwitch = sender.titleOfSelectedItem;
+- (void)categoryProfileChanged:(NSPopUpButton *)sender {
+    NSString *category = sender.identifier;
+    NSString *selected = sender.titleOfSelectedItem;
+    if (!category || !selected) return;
+    [[AppProfileManager sharedManager] setProfile:selected forCategory:category];
+    if ([category isEqualToString:ClackityAppProfileCategoryDefault]) {
+        [AppProfileManager sharedManager].globalDefaultSwitch = selected;
+    }
 }
 
 - (void)addCustomAppClicked:(id)sender {

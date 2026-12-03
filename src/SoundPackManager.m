@@ -118,6 +118,19 @@
     return map;
 }
 
+- (void)assignPoolKey:(NSString *)poolKey fromDefines:(NSDictionary *)defines candidateKeys:(NSArray<NSString *> *)keys {
+    for (NSString *k in keys) {
+        id val = defines[k];
+        if (!val) continue;
+        NSArray<AVAudioPCMBuffer *> *pool = [self loadBuffersFromMappingValue:val];
+        if (pool.count > 0) {
+            _bufferPools[poolKey] = pool;
+            _buffers[poolKey] = pool.firstObject;
+            return;
+        }
+    }
+}
+
 - (BOOL)loadBuffers {
     [_buffers removeAllObjects];
     [_bufferPools removeAllObjects];
@@ -200,39 +213,22 @@
             if (scroll.count > 0) { _bufferPools[@"7_0"] = scroll; _buffers[@"7_0"] = scroll.firstObject; }
         }
 
-        // Space
-        NSArray<AVAudioPCMBuffer *> *sp = [self loadBuffersFromMappingValue:defines[@"57"] ?: defines[@"SPACE"] ?: defines[@"space"]];
-        if (sp.count > 0) { _bufferPools[@"1_0"] = sp; _buffers[@"1_0"] = sp.firstObject; }
-        NSArray<AVAudioPCMBuffer *> *spUp = [self loadBuffersFromMappingValue:defines[@"57-up"] ?: defines[@"SPACE_UP"] ?: defines[@"space-up"] ?: defines[@"space_up"]];
-        if (spUp.count > 0) { _bufferPools[@"1_1"] = spUp; _buffers[@"1_1"] = spUp.firstObject; }
-
-        // Enter
-        NSArray<AVAudioPCMBuffer *> *ent = [self loadBuffersFromMappingValue:defines[@"28"] ?: defines[@"ENTER"] ?: defines[@"enter"] ?: defines[@"return"]];
-        if (ent.count > 0) { _bufferPools[@"2_0"] = ent; _buffers[@"2_0"] = ent.firstObject; }
-        NSArray<AVAudioPCMBuffer *> *entUp = [self loadBuffersFromMappingValue:defines[@"28-up"] ?: defines[@"ENTER_UP"] ?: defines[@"enter-up"] ?: defines[@"enter_up"]];
-        if (entUp.count > 0) { _bufferPools[@"2_1"] = entUp; _buffers[@"2_1"] = entUp.firstObject; }
-
-        // Backspace
-        NSArray<AVAudioPCMBuffer *> *bs = [self loadBuffersFromMappingValue:defines[@"14"] ?: defines[@"BACKSPACE"] ?: defines[@"backspace"] ?: defines[@"delete"]];
-        if (bs.count > 0) { _bufferPools[@"3_0"] = bs; _buffers[@"3_0"] = bs.firstObject; }
-        NSArray<AVAudioPCMBuffer *> *bsUp = [self loadBuffersFromMappingValue:defines[@"14-up"] ?: defines[@"BACKSPACE_UP"] ?: defines[@"backspace-up"] ?: defines[@"backspace_up"]];
-        if (bsUp.count > 0) { _bufferPools[@"3_1"] = bsUp; _buffers[@"3_1"] = bsUp.firstObject; }
-
-        // Modifiers
-        NSArray<AVAudioPCMBuffer *> *mod = [self loadBuffersFromMappingValue:defines[@"42"] ?: defines[@"15"] ?: defines[@"56"] ?: defines[@"29"] ?: defines[@"SHIFT"] ?: defines[@"shift"]];
-        if (mod.count > 0) { _bufferPools[@"4_0"] = mod; _buffers[@"4_0"] = mod.firstObject; }
+        NSArray<NSDictionary *> *stdMappings = @[
+            @{@"pool": @"1_0", @"keys": @[@"57", @"SPACE", @"space"]},
+            @{@"pool": @"1_1", @"keys": @[@"57-up", @"SPACE_UP", @"space-up", @"space_up"]},
+            @{@"pool": @"2_0", @"keys": @[@"28", @"ENTER", @"enter", @"return"]},
+            @{@"pool": @"2_1", @"keys": @[@"28-up", @"ENTER_UP", @"enter-up", @"enter_up"]},
+            @{@"pool": @"3_0", @"keys": @[@"14", @"BACKSPACE", @"backspace", @"delete"]},
+            @{@"pool": @"3_1", @"keys": @[@"14-up", @"BACKSPACE_UP", @"backspace-up", @"backspace_up"]},
+            @{@"pool": @"4_0", @"keys": @[@"42", @"15", @"56", @"29", @"SHIFT", @"shift"]}
+        ];
+        for (NSDictionary *entry in stdMappings) {
+            [self assignPoolKey:entry[@"pool"] fromDefines:defines candidateKeys:entry[@"keys"]];
+        }
 
         // Generic down/up keys in defines
-        NSArray<AVAudioPCMBuffer *> *defDown = [self loadBuffersFromMappingValue:defines[@"down"] ?: defines[@"default"]];
-        if (defDown.count > 0 && !_buffers[@"0_0"]) {
-            _bufferPools[@"0_0"] = defDown;
-            _buffers[@"0_0"] = defDown.firstObject;
-        }
-        NSArray<AVAudioPCMBuffer *> *defUp = [self loadBuffersFromMappingValue:defines[@"up"] ?: defines[@"default_up"]];
-        if (defUp.count > 0 && !_buffers[@"0_1"]) {
-            _bufferPools[@"0_1"] = defUp;
-            _buffers[@"0_1"] = defUp.firstObject;
-        }
+        if (!_buffers[@"0_0"]) [self assignPoolKey:@"0_0" fromDefines:defines candidateKeys:@[@"down", @"default"]];
+        if (!_buffers[@"0_1"]) [self assignPoolKey:@"0_1" fromDefines:defines candidateKeys:@[@"up", @"default_up"]];
 
         // Per-key CGKeyCode overrides (e.g., "a", "s", "space", "a-up")
         for (NSString *rawKey in defines) {
@@ -477,24 +473,23 @@
     [self stopWatchingSoundPacksDirectory];
 }
 
-- (NSArray<CustomSoundPack *> *)keyboardPacks {
+- (NSArray<CustomSoundPack *> *)packsMatchingMouse:(BOOL)wantMouse {
     NSMutableArray<CustomSoundPack *> *out = [NSMutableArray array];
     for (CustomSoundPack *p in _customPacks) {
-        if (![p.category isEqualToString:@"mouse"]) {
+        BOOL isMouse = [p.category isEqualToString:@"mouse"];
+        if (isMouse == wantMouse) {
             [out addObject:p];
         }
     }
     return out;
 }
 
+- (NSArray<CustomSoundPack *> *)keyboardPacks {
+    return [self packsMatchingMouse:NO];
+}
+
 - (NSArray<CustomSoundPack *> *)mousePacks {
-    NSMutableArray<CustomSoundPack *> *out = [NSMutableArray array];
-    for (CustomSoundPack *p in _customPacks) {
-        if ([p.category isEqualToString:@"mouse"]) {
-            [out addObject:p];
-        }
-    }
-    return out;
+    return [self packsMatchingMouse:YES];
 }
 
 - (NSString *)soundPacksDirectory {
@@ -544,48 +539,36 @@
     }
 }
 
-- (void)rescanPacks {
-    [_customPacks removeAllObjects];
+- (void)scanDirectory:(NSString *)dir avoidingDuplicates:(BOOL)dedupe {
     NSFileManager *fm = [NSFileManager defaultManager];
-
-    // 1. Built-in Studio Sound Packs from Bundle Resources (or local development folder)
-    NSString *bundlePacksDir = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"SoundPacks"];
-    if (![fm fileExistsAtPath:bundlePacksDir]) {
-        bundlePacksDir = @"Resources/SoundPacks";
-    }
-    NSArray *bundleItems = [fm contentsOfDirectoryAtPath:bundlePacksDir error:nil];
-    for (NSString *item in bundleItems) {
-        if ([item hasPrefix:@"."]) continue;
-        NSString *fullPath = [bundlePacksDir stringByAppendingPathComponent:item];
-        BOOL isDir = NO;
-        if ([fm fileExistsAtPath:fullPath isDirectory:&isDir] && isDir) {
-            CustomSoundPack *pack = [[CustomSoundPack alloc] initWithName:item folderPath:fullPath];
-            if ([pack loadMetadataOnly]) {
-                [_customPacks addObject:pack];
-            }
-        }
-    }
-
-    // 2. User Custom Sound Packs from Application Support
-    NSString *dir = [self soundPacksDirectory];
-    NSArray *items = [fm contentsOfDirectoryAtPath:dir error:nil];
-    for (NSString *item in items) {
+    for (NSString *item in [fm contentsOfDirectoryAtPath:dir error:nil]) {
         if ([item hasPrefix:@"."]) continue;
         NSString *fullPath = [dir stringByAppendingPathComponent:item];
         BOOL isDir = NO;
-        if ([fm fileExistsAtPath:fullPath isDirectory:&isDir] && isDir) {
+        if (![fm fileExistsAtPath:fullPath isDirectory:&isDir] || !isDir) continue;
+        if (dedupe) {
             BOOL exists = NO;
             for (CustomSoundPack *existing in _customPacks) {
                 if ([existing.name isEqualToString:item]) { exists = YES; break; }
             }
-            if (!exists) {
-                CustomSoundPack *pack = [[CustomSoundPack alloc] initWithName:item folderPath:fullPath];
-                if ([pack loadMetadataOnly]) {
-                    [_customPacks addObject:pack];
-                }
-            }
+            if (exists) continue;
+        }
+        CustomSoundPack *pack = [[CustomSoundPack alloc] initWithName:item folderPath:fullPath];
+        if ([pack loadMetadataOnly]) {
+            [_customPacks addObject:pack];
         }
     }
+}
+
+- (void)rescanPacks {
+    [_customPacks removeAllObjects];
+
+    NSString *bundlePacksDir = [[[NSBundle mainBundle] resourcePath] stringByAppendingPathComponent:@"SoundPacks"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:bundlePacksDir]) {
+        bundlePacksDir = @"Resources/SoundPacks";
+    }
+    [self scanDirectory:bundlePacksDir avoidingDuplicates:NO];
+    [self scanDirectory:[self soundPacksDirectory] avoidingDuplicates:YES];
 }
 
 - (nullable NSString *)findPackRootInDirectory:(NSString *)dir {

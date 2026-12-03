@@ -233,7 +233,7 @@
                                                    keyEquivalent:@""];
             item.target = self;
             item.representedObject = pack;
-            item.state = (audio.customPack == pack) ? NSControlStateValueOn : NSControlStateValueOff;
+            item.state = (audio.customPack && [audio.customPack.name isEqualToString:pack.name]) ? NSControlStateValueOn : NSControlStateValueOff;
             [profileMenu addItem:item];
         }
         [profileMenu addItem:[NSMenuItem separatorItem]];
@@ -307,7 +307,7 @@
                                                    keyEquivalent:@""];
             item.target = self;
             item.representedObject = mPack;
-            item.state = (audio.customMousePack == mPack) ? NSControlStateValueOn : NSControlStateValueOff;
+            item.state = (audio.customMousePack && [audio.customMousePack.name isEqualToString:mPack.name]) ? NSControlStateValueOn : NSControlStateValueOff;
             [mouseMenu addItem:item];
         }
         [mouseMenu addItem:[NSMenuItem separatorItem]];
@@ -536,7 +536,7 @@
 - (void)openSoundPacksStore:(id)sender {
     SettingsWindowController *settings = [SettingsWindowController sharedController];
     [settings showSettingsWindow:sender];
-    [settings selectTabAtIndex:1];
+    [settings selectTabAtIndex:4];
 }
 
 - (void)openAccessibilitySettings:(id)sender {

@@ -55,6 +55,18 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
     }
 }
 
+static inline void ClackityPushGarbage(ClackityMixerState *state, ClackitySampleData *s) {
+    if (!s) return;
+    if (atomic_fetch_sub_explicit(&s->refcount, 1, memory_order_acq_rel) == 1) {
+        unsigned int gHead = atomic_load_explicit(&state->garbageHead, memory_order_relaxed);
+        unsigned int gTail = atomic_load_explicit(&state->garbageTail, memory_order_acquire);
+        if ((gHead - gTail) < GARBAGE_RING_SIZE) {
+            state->garbageRing[gHead % GARBAGE_RING_SIZE] = s;
+            atomic_store_explicit(&state->garbageHead, gHead + 1, memory_order_release);
+        }
+    }
+}
+
 @interface ClackitySampleBox : NSObject
 @property (nonatomic, assign, readonly) ClackitySampleData *sampleData;
 - (nullable instancetype)initWithPCMBuffer:(AVAudioPCMBuffer *)buffer;
@@ -350,15 +362,7 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
             }
             if (slot < 0) {
                 slot = oldestSlot;
-                ClackitySampleData *oldS = state->voices[slot].sample;
-                if (oldS && atomic_fetch_sub_explicit(&oldS->refcount, 1, memory_order_acq_rel) == 1) {
-                    unsigned int gHead = atomic_load_explicit(&state->garbageHead, memory_order_relaxed);
-                    unsigned int gTail = atomic_load_explicit(&state->garbageTail, memory_order_acquire);
-                    if ((gHead - gTail) < GARBAGE_RING_SIZE) {
-                        state->garbageRing[gHead % GARBAGE_RING_SIZE] = oldS;
-                        atomic_store_explicit(&state->garbageHead, gHead + 1, memory_order_release);
-                    }
-                }
+                ClackityPushGarbage(state, state->voices[slot].sample);
             }
 
             state->voices[slot].sample = trig.sample;
@@ -423,14 +427,7 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
             if (!voice->active || (AVAudioFrameCount)phase >= srcLen) {
                 voice->active = NO;
                 voice->sample = NULL;
-                if (atomic_fetch_sub_explicit(&s->refcount, 1, memory_order_acq_rel) == 1) {
-                    unsigned int gHead = atomic_load_explicit(&state->garbageHead, memory_order_relaxed);
-                    unsigned int gTail = atomic_load_explicit(&state->garbageTail, memory_order_acquire);
-                    if ((gHead - gTail) < GARBAGE_RING_SIZE) {
-                        state->garbageRing[gHead % GARBAGE_RING_SIZE] = s;
-                        atomic_store_explicit(&state->garbageHead, gHead + 1, memory_order_release);
-                    }
-                }
+                ClackityPushGarbage(state, s);
             }
         }
 
@@ -810,57 +807,23 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
 }
 
 - (void)reloadBuffers {
-    unsigned long request = atomic_fetch_add(&_bufferRequest, 1) + 1;
-    NSString *packName = [_customPack.name copy];
-    NSString *packPath = [_customPack.folderPath copy];
-    ClackitySoundProfile profile = _currentProfile;
-    dispatch_async(_bufferPreparationQueue, ^{
-        if (request != atomic_load(&self->_bufferRequest)) return;
-
-        CustomSoundPack *pack = nil;
-        NSMutableDictionary<NSString *, ClackitySampleBox *> *sampleBank = nil;
-        if (packPath) {
-            pack = [[CustomSoundPack alloc] initWithName:packName folderPath:packPath];
-            [pack loadBuffers];
-        } else {
-            sampleBank = [NSMutableDictionary dictionary];
-            for (ClackityKeyCategory category = ClackityKeyCategoryStandard;
-                 category <= ClackityKeyCategoryModifier; category++) {
-                if (request != atomic_load(&self->_bufferRequest)) return;
-                for (int isKeyUp = 0; isKeyUp <= 1; isKeyUp++) {
-                    for (int variant = 0; variant < 4; variant++) {
-                        AVAudioPCMBuffer *buffer = [SoundSynthesizer bufferForProfile:profile
-                                                                            category:category
-                                                                             isKeyUp:isKeyUp
-                                                                           variation:variant];
-                        if (buffer) {
-                            ClackitySampleBox *box = [[ClackitySampleBox alloc] initWithPCMBuffer:buffer];
-                            if (box) {
-                                sampleBank[[NSString stringWithFormat:@"%ld_%d_%d", (long)category, isKeyUp, variant]] = box;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        dispatch_async(self->_audioQueue, ^{
-            if (request != atomic_load(&self->_bufferRequest)) return;
-            self->_playbackPack = pack;
-            self->_synthSampleBank = sampleBank;
-            [self->_customPackBoxMap removeAllObjects];
-            [self drainGarbageRing];
-        });
-    });
+    [self reloadBankForCustomPack:_customPack isMouse:NO];
 }
 
 - (void)reloadMouseBuffers {
-    unsigned long request = atomic_fetch_add(&_mouseBufferRequest, 1) + 1;
-    NSString *packName = [_customMousePack.name copy];
-    NSString *packPath = [_customMousePack.folderPath copy];
+    [self reloadBankForCustomPack:_customMousePack isMouse:YES];
+}
+
+- (void)reloadBankForCustomPack:(nullable CustomSoundPack *)customPack isMouse:(BOOL)isMouse {
+    atomic_ulong *reqCounter = isMouse ? &_mouseBufferRequest : &_bufferRequest;
+    unsigned long request = atomic_fetch_add(reqCounter, 1) + 1;
+    NSString *packName = [customPack.name copy];
+    NSString *packPath = [customPack.folderPath copy];
+    ClackitySoundProfile kbProfile = _currentProfile;
     ClackityMouseProfile mProfile = _currentMouseProfile;
+
     dispatch_async(_bufferPreparationQueue, ^{
-        if (request != atomic_load(&self->_mouseBufferRequest)) return;
+        if (request != atomic_load(reqCounter)) return;
 
         CustomSoundPack *pack = nil;
         NSMutableDictionary<NSString *, ClackitySampleBox *> *sampleBank = nil;
@@ -869,15 +832,15 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
             [pack loadBuffers];
         } else {
             sampleBank = [NSMutableDictionary dictionary];
-            for (ClackityKeyCategory category = ClackityKeyCategoryMouseLeft;
-                 category <= ClackityKeyCategoryMouseScroll; category++) {
-                if (request != atomic_load(&self->_mouseBufferRequest)) return;
+            ClackityKeyCategory minCat = isMouse ? ClackityKeyCategoryMouseLeft : ClackityKeyCategoryStandard;
+            ClackityKeyCategory maxCat = isMouse ? ClackityKeyCategoryMouseScroll : ClackityKeyCategoryModifier;
+            for (ClackityKeyCategory category = minCat; category <= maxCat; category++) {
+                if (request != atomic_load(reqCounter)) return;
                 for (int isKeyUp = 0; isKeyUp <= 1; isKeyUp++) {
                     for (int variant = 0; variant < 4; variant++) {
-                        AVAudioPCMBuffer *buffer = [SoundSynthesizer bufferForMouseProfile:mProfile
-                                                                                 category:category
-                                                                                  isKeyUp:isKeyUp
-                                                                                variation:variant];
+                        AVAudioPCMBuffer *buffer = isMouse
+                            ? [SoundSynthesizer bufferForMouseProfile:mProfile category:category isKeyUp:isKeyUp variation:variant]
+                            : [SoundSynthesizer bufferForProfile:kbProfile category:category isKeyUp:isKeyUp variation:variant];
                         if (buffer) {
                             ClackitySampleBox *box = [[ClackitySampleBox alloc] initWithPCMBuffer:buffer];
                             if (box) {
@@ -890,9 +853,15 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
         }
 
         dispatch_async(self->_audioQueue, ^{
-            if (request != atomic_load(&self->_mouseBufferRequest)) return;
-            self->_playbackMousePack = pack;
-            self->_mouseSampleBank = sampleBank;
+            if (request != atomic_load(reqCounter)) return;
+            if (isMouse) {
+                self->_playbackMousePack = pack;
+                self->_mouseSampleBank = sampleBank;
+            } else {
+                self->_playbackPack = pack;
+                self->_synthSampleBank = sampleBank;
+                [self->_customPackBoxMap removeAllObjects];
+            }
             [self drainGarbageRing];
         });
     });
@@ -982,12 +951,17 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
     return 1.0 + unit * (double)_pitchVariation;
 }
 
-- (void)playSpringPing {
-    if (!_springPingBox || self.isEffectivelyMuted) return;
+- (void)playCueBox:(nullable ClackitySampleBox *)box panOffset:(float)panOffset gain:(float)gain {
+    if (!box || self.isEffectivelyMuted) return;
+    float pan = _spatialAudioEnabled ? fmaxf(-1.0f, fminf(1.0f, panOffset * _spatialWidth)) : 0.0f;
     dispatch_async(_audioQueue, ^{
         [self touchAudioActivityOnAudioQueue];
-        [self enqueueSampleBox:self->_springPingBox pan:0.0f gain:0.40f pitchRatio:1.0];
+        [self enqueueSampleBox:box pan:pan gain:gain pitchRatio:1.0];
     });
+}
+
+- (void)playSpringPing {
+    [self playCueBox:_springPingBox panOffset:0.0f gain:0.40f];
 }
 
 - (void)playBufferWithCategory:(ClackityKeyCategory)category keyCode:(int64_t)keyCode isKeyUp:(BOOL)isKeyUp {
@@ -1098,39 +1072,18 @@ static inline void ClackityReleaseSampleData(ClackitySampleData *s) {
 }
 
 - (void)playTypewriterBell {
-    if (self.isEffectivelyMuted) return;
     if (!_typewriterBellBox) _typewriterBellBox = [[ClackitySampleBox alloc] initWithPCMBuffer:[SoundSynthesizer typewriterMarginBellBuffer]];
-    ClackitySampleBox *box = _typewriterBellBox;
-    if (!box) return;
-    float pan = _spatialAudioEnabled ? fmaxf(-1.0f, fminf(1.0f, 0.35f * _spatialWidth)) : 0.0f;
-    dispatch_async(_audioQueue, ^{
-        [self touchAudioActivityOnAudioQueue];
-        [self enqueueSampleBox:box pan:pan gain:0.90f pitchRatio:1.0];
-    });
+    [self playCueBox:_typewriterBellBox panOffset:0.35f gain:0.90f];
 }
 
 - (void)playTypewriterCarriageReturn {
-    if (self.isEffectivelyMuted) return;
     if (!_typewriterReturnBox) _typewriterReturnBox = [[ClackitySampleBox alloc] initWithPCMBuffer:[SoundSynthesizer typewriterCarriageReturnBuffer]];
-    ClackitySampleBox *box = _typewriterReturnBox;
-    if (!box) return;
-    float pan = _spatialAudioEnabled ? fmaxf(-1.0f, fminf(1.0f, -0.15f * _spatialWidth)) : 0.0f;
-    dispatch_async(_audioQueue, ^{
-        [self touchAudioActivityOnAudioQueue];
-        [self enqueueSampleBox:box pan:pan gain:0.95f pitchRatio:1.0];
-    });
+    [self playCueBox:_typewriterReturnBox panOffset:-0.15f gain:0.95f];
 }
 
 - (void)playTypewriterRatchet {
-    if (self.isEffectivelyMuted) return;
     if (!_typewriterRatchetBox) _typewriterRatchetBox = [[ClackitySampleBox alloc] initWithPCMBuffer:[SoundSynthesizer typewriterBackspaceRatchetBuffer]];
-    ClackitySampleBox *box = _typewriterRatchetBox;
-    if (!box) return;
-    float pan = _spatialAudioEnabled ? fmaxf(-1.0f, fminf(1.0f, 0.20f * _spatialWidth)) : 0.0f;
-    dispatch_async(_audioQueue, ^{
-        [self touchAudioActivityOnAudioQueue];
-        [self enqueueSampleBox:box pan:pan gain:0.85f pitchRatio:1.0];
-    });
+    [self playCueBox:_typewriterRatchetBox panOffset:0.20f gain:0.85f];
 }
 
 - (void)playKeyWithCategory:(ClackityKeyCategory)category keyCode:(int64_t)keyCode isKeyUp:(BOOL)isKeyUp {

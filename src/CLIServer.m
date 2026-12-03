@@ -14,6 +14,14 @@
 #import <sys/un.h>
 #import <unistd.h>
 
+static BOOL ClackityResolveBoolState(NSString * _Nullable raw, BOOL current) {
+    NSString *s = raw.lowercaseString;
+    if (s.length == 0 || [s isEqualToString:@"toggle"]) return !current;
+    if ([s isEqualToString:@"on"] || [s isEqualToString:@"true"] || [s isEqualToString:@"1"] || [s isEqualToString:@"enable"]) return YES;
+    if ([s isEqualToString:@"off"] || [s isEqualToString:@"false"] || [s isEqualToString:@"0"] || [s isEqualToString:@"disable"]) return NO;
+    return !current;
+}
+
 @implementation CLIServer {
     int _listenFD;
     dispatch_queue_t _acceptQueue;
@@ -94,11 +102,15 @@
     }
     buf[n] = '\0';
     NSString *raw = [[NSString stringWithUTF8String:buf] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSArray<NSString *> *parts = [raw componentsSeparatedByString:@"\t"];
+    NSString *cmd = parts.firstObject ?: @"";
+    NSString *arg1 = parts.count > 1 ? parts[1] : nil;
+    NSString *arg2 = parts.count > 2 ? parts[2] : nil;
 
     __block NSString *response = @"";
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_main_queue(), ^{
-        response = [self executeCommand:raw];
+        response = [self executeCommand:cmd arg1:arg1 arg2:arg2];
         dispatch_semaphore_signal(sem);
     });
     dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)));
@@ -116,13 +128,9 @@
     return [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] ?: @"{}";
 }
 
-- (NSString *)executeCommand:(NSString *)raw {
-    if (raw.length == 0) return @"{\"error\":\"empty command\"}";
-
-    NSArray<NSString *> *parts = [raw componentsSeparatedByString:@"\t"];
-    NSString *cmd = parts.firstObject.lowercaseString;
-    NSString *arg1 = parts.count > 1 ? parts[1] : @"";
-    NSString *arg2 = parts.count > 2 ? parts[2] : @"";
+- (NSString *)executeCommand:(NSString *)rawCmd arg1:(nullable NSString *)arg1 arg2:(nullable NSString *)arg2 {
+    NSString *cmd = rawCmd.lowercaseString;
+    if (cmd.length == 0) return @"{\"error\":\"empty command\"}";
 
     AudioEngine *audio = [AudioEngine sharedEngine];
     AppDelegate *appDel = (AppDelegate *)[NSApp delegate];
@@ -132,7 +140,7 @@
     if ([cmd isEqualToString:@"status"]) {
         NSString *activeKB = audio.customPack ? audio.customPack.name : [SoundSynthesizer nameForProfile:audio.currentProfile];
         NSString *activeMouse = audio.customMousePack ? audio.customMousePack.name : [SoundSynthesizer nameForMouseProfile:audio.currentMouseProfile];
-        NSDictionary *status = @{
+        return [self jsonStringForObject:@{
             @"enabled": @(audio.keySoundsEnabled),
             @"effectivelyMuted": @(audio.isEffectivelyMuted),
             @"activeSoundpack": activeKB ?: @"",
@@ -152,19 +160,14 @@
             @"spatialWidth": @(audio.spatialWidth),
             @"wpm": @(appDel.currentWPM),
             @"sessionClacks": @(appDel.sessionClackCount)
-        };
-        return [self jsonStringForObject:status];
+        }];
     }
 
     if ([cmd isEqualToString:@"ls"] || [cmd isEqualToString:@"list"]) {
         [[SoundPackManager sharedManager] rescanPacks];
         NSMutableArray *kbCustom = [NSMutableArray array];
         for (CustomSoundPack *p in [SoundPackManager sharedManager].keyboardPacks) {
-            [kbCustom addObject:@{
-                @"name": p.name ?: @"",
-                @"uuid": p.packUUID ?: @"",
-                @"type": @"custom"
-            }];
+            [kbCustom addObject:@{@"name": p.name ?: @"", @"uuid": p.packUUID ?: @"", @"type": @"custom"}];
         }
         NSMutableArray *kbSynth = [NSMutableArray array];
         for (NSNumber *num in [SoundSynthesizer allProfiles]) {
@@ -172,11 +175,7 @@
         }
         NSMutableArray *mousePacks = [NSMutableArray array];
         for (CustomSoundPack *p in [SoundPackManager sharedManager].mousePacks) {
-            [mousePacks addObject:@{
-                @"name": p.name ?: @"",
-                @"uuid": p.packUUID ?: @"",
-                @"type": @"custom"
-            }];
+            [mousePacks addObject:@{@"name": p.name ?: @"", @"uuid": p.packUUID ?: @"", @"type": @"custom"}];
         }
         NSMutableArray *mouseSynth = [NSMutableArray array];
         for (NSNumber *num in [SoundSynthesizer allMouseProfiles]) {
@@ -190,43 +189,33 @@
         }];
     }
 
-    if ([cmd isEqualToString:@"enable"] || [cmd isEqualToString:@"unmute"]) {
-        audio.keySoundsEnabled = YES;
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"keySoundsEnabled"];
+    if ([cmd isEqualToString:@"enable"] || [cmd isEqualToString:@"unmute"] ||
+        [cmd isEqualToString:@"disable"] || [cmd isEqualToString:@"mute"] ||
+        [cmd isEqualToString:@"toggle"] || [cmd isEqualToString:@"toggle-mute"] ||
+        [cmd isEqualToString:@"set-enabled"]) {
+        BOOL next = !audio.keySoundsEnabled;
+        if ([cmd isEqualToString:@"enable"] || [cmd isEqualToString:@"unmute"]) next = YES;
+        else if ([cmd isEqualToString:@"disable"] || [cmd isEqualToString:@"mute"]) next = NO;
+        else if ([cmd isEqualToString:@"set-enabled"]) next = ClackityResolveBoolState(arg1, audio.keySoundsEnabled);
+
+        audio.keySoundsEnabled = next;
+        [[NSUserDefaults standardUserDefaults] setBool:next forKey:@"keySoundsEnabled"];
         [[MenuBarController sharedController] updateStatusItem];
-        return @"ok: enabled";
-    }
-    if ([cmd isEqualToString:@"disable"] || [cmd isEqualToString:@"mute"]) {
-        audio.keySoundsEnabled = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"keySoundsEnabled"];
-        [[MenuBarController sharedController] updateStatusItem];
-        return @"ok: muted";
-    }
-    if ([cmd isEqualToString:@"toggle"]) {
-        [audio toggleMute];
-        [[MenuBarController sharedController] updateStatusItem];
-        return audio.keySoundsEnabled ? @"ok: enabled" : @"ok: muted";
-    }
-    if ([cmd isEqualToString:@"set-enabled"]) {
-        BOOL on = [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"] || [arg1.lowercaseString isEqualToString:@"on"];
-        audio.keySoundsEnabled = on;
-        [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"keySoundsEnabled"];
-        [[MenuBarController sharedController] updateStatusItem];
-        return on ? @"ok: enabled" : @"ok: muted";
+        return next ? @"ok: enabled" : @"ok: muted";
     }
 
     if ([cmd isEqualToString:@"switch"] || [cmd isEqualToString:@"set-soundpack"]) {
         if (arg1.length == 0) return @"error: missing soundpack name or uuid";
-        // Match by UUID first if provided
+        NSString *target = arg1;
         for (CustomSoundPack *p in [SoundPackManager sharedManager].keyboardPacks) {
-            if (p.packUUID.length > 0 && [p.packUUID caseInsensitiveCompare:arg1] == NSOrderedSame) {
-                arg1 = p.name;
+            if (p.packUUID.length > 0 && [p.packUUID caseInsensitiveCompare:target] == NSOrderedSame) {
+                target = p.name;
                 break;
             }
         }
-        BOOL ok = [[AppProfileManager sharedManager] switchToProfileNamed:arg1 isAutoSwitch:NO];
+        BOOL ok = [[AppProfileManager sharedManager] switchToProfileNamed:target isAutoSwitch:NO];
         [[MenuBarController sharedController] updateStatusItem];
-        return ok ? [NSString stringWithFormat:@"ok: switched to %@", arg1] : [NSString stringWithFormat:@"error: pack not found (%@)", arg1];
+        return ok ? [NSString stringWithFormat:@"ok: switched to %@", target] : [NSString stringWithFormat:@"error: pack not found (%@)", target];
     }
 
     if ([cmd isEqualToString:@"mouse"] || [cmd isEqualToString:@"set-mousepack"]) {
@@ -235,7 +224,7 @@
         return ok ? [NSString stringWithFormat:@"ok: mouse set to %@", arg1] : [NSString stringWithFormat:@"error: mouse pack not found (%@)", arg1];
     }
 
-    if ([cmd isEqualToString:@"volume"]) {
+    if ([cmd isEqualToString:@"volume"] && arg1.length > 0) {
         float v = [arg1 floatValue];
         if (v > 1.0f) v /= 100.0f;
         v = fmaxf(0.0f, fminf(1.0f, v));
@@ -246,35 +235,27 @@
     }
 
     if ([cmd isEqualToString:@"clean"] || [cmd isEqualToString:@"cleaning"]) {
-        BOOL next = !appDel.cleaningModeEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"false"] || [arg1 isEqualToString:@"0"]) next = NO;
+        BOOL next = ClackityResolveBoolState(arg1, appDel.cleaningModeEnabled);
         [appDel setCleaningModeEnabled:next];
         return next ? @"ok: cleaning mode on" : @"ok: cleaning mode off";
     }
 
     if ([cmd isEqualToString:@"headphone-only"]) {
-        BOOL next = !adm.headphoneOnlyModeEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"false"] || [arg1 isEqualToString:@"0"]) next = NO;
+        BOOL next = ClackityResolveBoolState(arg1, adm.headphoneOnlyModeEnabled);
         adm.headphoneOnlyModeEnabled = next;
         [[MenuBarController sharedController] updateStatusItem];
         return next ? @"ok: headphone-only on" : @"ok: headphone-only off";
     }
 
     if ([cmd isEqualToString:@"music-aware"]) {
-        BOOL next = !media.musicAwareEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"false"] || [arg1 isEqualToString:@"0"]) next = NO;
+        BOOL next = ClackityResolveBoolState(arg1, media.musicAwareEnabled);
         media.musicAwareEnabled = next;
         [[MenuBarController sharedController] updateStatusItem];
         return next ? @"ok: music-aware on" : @"ok: music-aware off";
     }
 
     if ([cmd isEqualToString:@"gaming"]) {
-        BOOL next = !appDel.manualGamingModeEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"false"] || [arg1 isEqualToString:@"0"]) next = NO;
+        BOOL next = ClackityResolveBoolState(arg1, appDel.manualGamingModeEnabled);
         appDel.manualGamingModeEnabled = next;
         [[NSUserDefaults standardUserDefaults] setBool:next forKey:@"manualGamingMode"];
         [appDel refreshGamingModeForApp:nil];
@@ -283,45 +264,34 @@
     }
 
     if ([cmd isEqualToString:@"typewriter"]) {
-        BOOL next = !audio.typewriterModeEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"true"] || [arg1 isEqualToString:@"1"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"false"] || [arg1 isEqualToString:@"0"]) next = NO;
+        BOOL next = ClackityResolveBoolState(arg1, audio.typewriterModeEnabled);
         audio.typewriterModeEnabled = next;
+        if (next) [audio playTypewriterCarriageReturn];
         return next ? @"ok: typewriter on" : @"ok: typewriter off";
     }
 
     if ([cmd isEqualToString:@"haptics"]) {
-        NSString *p = arg1.lowercaseString;
+        HapticEngine *h = [HapticEngine sharedEngine];
+        NSString *p = (arg1 ?: @"").lowercaseString;
         if ([p isEqualToString:@"off"] || [p isEqualToString:@"false"] || [p isEqualToString:@"0"]) {
-            [HapticEngine sharedEngine].enabled = NO;
+            h.enabled = NO;
             return @"ok: haptics off";
-        } else if ([p isEqualToString:@"on"] || [p isEqualToString:@"true"] || [p isEqualToString:@"1"]) {
-            [HapticEngine sharedEngine].enabled = YES;
-            return @"ok: haptics on";
-        } else if ([p containsString:@"subtle"]) {
-            [HapticEngine sharedEngine].enabled = YES;
-            [HapticEngine sharedEngine].intensity = ClackityHapticIntensitySubtle;
-            return @"ok: haptics subtle";
-        } else if ([p containsString:@"heavy"]) {
-            [HapticEngine sharedEngine].enabled = YES;
-            [HapticEngine sharedEngine].intensity = ClackityHapticIntensityHeavy;
-            return @"ok: haptics heavy";
-        } else {
-            [HapticEngine sharedEngine].enabled = YES;
-            [HapticEngine sharedEngine].intensity = ClackityHapticIntensityCrisp;
-            return @"ok: haptics crisp";
         }
+        if ([p isEqualToString:@"on"] || [p isEqualToString:@"true"] || [p isEqualToString:@"1"]) {
+            h.enabled = YES;
+            return @"ok: haptics on";
+        }
+        h.enabled = YES;
+        if ([p containsString:@"subtle"]) h.intensity = ClackityHapticIntensitySubtle;
+        else if ([p containsString:@"heavy"]) h.intensity = ClackityHapticIntensityHeavy;
+        else h.intensity = ClackityHapticIntensityCrisp;
+        [h triggerKeyHaptic];
+        return [NSString stringWithFormat:@"ok: haptics %@", p.length ? p : @"crisp"];
     }
 
     if ([cmd isEqualToString:@"profile"]) {
-        NSString *sub = arg1.lowercaseString;
-        if ([sub isEqualToString:@"on"] || [sub isEqualToString:@"enable"] || [sub isEqualToString:@"true"]) {
-            [AppProfileManager sharedManager].enabled = YES;
-            return @"ok: app profiles enabled";
-        } else if ([sub isEqualToString:@"off"] || [sub isEqualToString:@"disable"] || [sub isEqualToString:@"false"]) {
-            [AppProfileManager sharedManager].enabled = NO;
-            return @"ok: app profiles disabled";
-        } else if (arg1.length > 0 && arg2.length > 0) {
+        NSString *sub = (arg1 ?: @"").lowercaseString;
+        if (arg2.length > 0 && arg1.length > 0) {
             if ([@[@"code", @"writing", @"chat", @"browser", @"default"] containsObject:sub]) {
                 [[AppProfileManager sharedManager] setProfile:arg2 forCategory:sub];
             } else {
@@ -329,6 +299,9 @@
             }
             return [NSString stringWithFormat:@"ok: assigned %@ to %@", arg2, arg1];
         }
+        BOOL next = ClackityResolveBoolState(sub, [AppProfileManager sharedManager].enabled);
+        [AppProfileManager sharedManager].enabled = next;
+        return next ? @"ok: app profiles enabled" : @"ok: app profiles disabled";
     }
 
     if ([cmd isEqualToString:@"devices"]) {
@@ -365,7 +338,7 @@
     }
 
     if ([cmd isEqualToString:@"latency"]) {
-        NSString *t = arg1.lowercaseString;
+        NSString *t = (arg1 ?: @"").lowercaseString;
         if ([t containsString:@"ultra"] || [t isEqualToString:@"64"]) adm.latencyTier = ClackityLatencyUltraLow;
         else if ([t containsString:@"low"] || [t isEqualToString:@"128"]) adm.latencyTier = ClackityLatencyLow;
         else if ([t containsString:@"bal"] || [t isEqualToString:@"256"]) adm.latencyTier = ClackityLatencyBalanced;
@@ -391,8 +364,9 @@
     if ([cmd isEqualToString:@"key-repeats"]) {
         InputMonitor *im = [InputMonitor sharedMonitor];
         BOOL next = !im.ignoreKeyRepeatsEnabled;
-        if ([arg1.lowercaseString isEqualToString:@"off"] || [arg1.lowercaseString isEqualToString:@"ignore"]) next = YES;
-        else if ([arg1.lowercaseString isEqualToString:@"on"] || [arg1.lowercaseString isEqualToString:@"allow"]) next = NO;
+        NSString *s = (arg1 ?: @"").lowercaseString;
+        if ([s isEqualToString:@"off"] || [s isEqualToString:@"ignore"]) next = YES;
+        else if ([s isEqualToString:@"on"] || [s isEqualToString:@"allow"]) next = NO;
         im.ignoreKeyRepeatsEnabled = next;
         return next ? @"ok: held key repeats ignored" : @"ok: held key repeats allowed";
     }

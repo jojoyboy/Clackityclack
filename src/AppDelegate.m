@@ -470,12 +470,12 @@
 
 - (void)handleIncomingURL:(NSURL *)url {
     if (![url.scheme.lowercaseString isEqualToString:@"clackity"]) return;
-    
+
     NSString *host = url.host.lowercaseString;
-    if (!host || host.length == 0) {
+    if (host.length == 0) {
         host = [[url.path stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/"]] lowercaseString];
     }
-    
+
     NSURLComponents *components = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
     NSMutableDictionary<NSString *, NSString *> *params = [NSMutableDictionary dictionary];
     for (NSURLQueryItem *item in components.queryItems) {
@@ -483,123 +483,31 @@
             params[item.name.lowercaseString] = item.value;
         }
     }
-    
-    AudioEngine *audio = [AudioEngine sharedEngine];
-    
-    if ([host isEqualToString:@"switch"]) {
-        NSString *name = params[@"name"] ?: params[@"profile"];
-        if (name) {
-            BOOL ok = [[AppProfileManager sharedManager] switchToProfileNamed:name isAutoSwitch:NO];
-            if (ok) {
-                NSLog(@"[Clackity] Switched switch profile to '%@' via URL", name);
-            }
-        }
-    } else if ([host isEqualToString:@"profile"]) {
+
+    CLIServer *cli = [CLIServer sharedServer];
+    if ([host isEqualToString:@"profile"]) {
         NSString *action = params[@"action"] ?: params[@"state"];
-        if ([action isEqualToString:@"on"] || [action isEqualToString:@"enable"] || [action isEqualToString:@"true"]) {
-            [AppProfileManager sharedManager].enabled = YES;
-        } else if ([action isEqualToString:@"off"] || [action isEqualToString:@"disable"] || [action isEqualToString:@"false"]) {
-            [AppProfileManager sharedManager].enabled = NO;
-        }
-        
-        NSString *cat = params[@"category"];
+        if (action) [cli executeCommand:@"profile" arg1:action arg2:nil];
         NSString *sw = params[@"switch"] ?: params[@"name"];
-        if (cat && sw) {
-            [[AppProfileManager sharedManager] setProfile:sw forCategory:cat.lowercaseString];
-        }
-        
+        NSString *cat = params[@"category"];
+        if (cat && sw) [cli executeCommand:@"profile" arg1:cat.lowercaseString arg2:sw];
         NSString *appId = params[@"app"] ?: params[@"bundle"];
-        if (appId && sw) {
-            [[AppProfileManager sharedManager] setProfile:sw forBundleId:appId appName:nil];
-        }
-    } else if ([host isEqualToString:@"mute"]) {
-        audio.keySoundsEnabled = NO;
-        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:@"keySoundsEnabled"];
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"unmute"]) {
-        audio.keySoundsEnabled = YES;
-        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"keySoundsEnabled"];
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"toggle-mute"] || [host isEqualToString:@"toggle"]) {
-        [audio toggleMute];
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"volume"]) {
-        NSString *lvl = params[@"level"] ?: params[@"val"];
-        if (lvl) {
-            float val = [lvl floatValue];
-            if (val > 1.0f) val /= 100.0f;
-            val = fmaxf(0.0f, fminf(1.0f, val));
-            audio.masterVolume = val;
-            [[NSUserDefaults standardUserDefaults] setFloat:val forKey:@"masterVolume"];
-            [[MenuBarController sharedController] updateStatusItem];
-            [audio playKeyWithCategory:ClackityKeyCategoryStandard isKeyUp:NO];
-        }
-    } else if ([host isEqualToString:@"haptics"]) {
+        if (appId && sw) [cli executeCommand:@"profile" arg1:appId arg2:sw];
+        return;
+    }
+
+    if ([host isEqualToString:@"haptics"]) {
         NSString *profile = params[@"profile"] ?: params[@"intensity"];
-        if (profile) {
-            if ([profile localizedCaseInsensitiveContainsString:@"subtle"]) {
-                [HapticEngine sharedEngine].intensity = ClackityHapticIntensitySubtle;
-            } else if ([profile localizedCaseInsensitiveContainsString:@"heavy"]) {
-                [HapticEngine sharedEngine].intensity = ClackityHapticIntensityHeavy;
-            } else {
-                [HapticEngine sharedEngine].intensity = ClackityHapticIntensityCrisp;
-            }
-            [[HapticEngine sharedEngine] triggerKeyHaptic];
-        }
+        if (profile) [cli executeCommand:@"haptics" arg1:profile arg2:nil];
         NSString *enabled = params[@"enabled"];
-        if (enabled) {
-            BOOL on = [enabled boolValue] || [enabled isEqualToString:@"1"] || [enabled localizedCaseInsensitiveContainsString:@"true"];
-            [HapticEngine sharedEngine].enabled = on;
-        }
-    } else if ([host isEqualToString:@"typewriter"]) {
-        NSString *enabled = params[@"enabled"];
-        if (enabled) {
-            BOOL on = [enabled boolValue] || [enabled isEqualToString:@"1"] || [enabled localizedCaseInsensitiveContainsString:@"true"];
-            audio.typewriterModeEnabled = on;
-            if (on) [audio playTypewriterCarriageReturn];
-        }
-    } else if ([host isEqualToString:@"gaming"]) {
-        NSString *enabled = params[@"enabled"] ?: params[@"state"];
-        if ([enabled isEqualToString:@"toggle"]) {
-            self.manualGamingModeEnabled = !self.manualGamingModeEnabled;
-        } else if (enabled) {
-            self.manualGamingModeEnabled = [enabled boolValue] || [enabled isEqualToString:@"1"] || [enabled localizedCaseInsensitiveContainsString:@"true"] || [enabled localizedCaseInsensitiveContainsString:@"on"];
-        } else {
-            self.manualGamingModeEnabled = !self.manualGamingModeEnabled;
-        }
-        [[NSUserDefaults standardUserDefaults] setBool:self.manualGamingModeEnabled forKey:@"manualGamingMode"];
-        [self refreshGamingModeForApp:nil];
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"clean"] || [host isEqualToString:@"cleaning"]) {
-        NSString *state = params[@"enabled"] ?: params[@"state"];
-        BOOL next = !self.cleaningModeEnabled;
-        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
-        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
-        [self setCleaningModeEnabled:next];
-    } else if ([host isEqualToString:@"mouse"]) {
-        NSString *name = params[@"name"] ?: params[@"profile"];
-        if (name) {
-            [self selectMouseProfileOrPackNamed:name];
-        }
-    } else if ([host isEqualToString:@"headphone-only"]) {
-        NSString *state = params[@"enabled"] ?: params[@"state"];
-        AudioDeviceManager *adm = [AudioDeviceManager sharedManager];
-        BOOL next = !adm.headphoneOnlyModeEnabled;
-        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
-        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
-        adm.headphoneOnlyModeEnabled = next;
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"music-aware"]) {
-        NSString *state = params[@"enabled"] ?: params[@"state"];
-        MediaPlaybackMonitor *mm = [MediaPlaybackMonitor sharedMonitor];
-        BOOL next = !mm.musicAwareEnabled;
-        if ([state isEqualToString:@"on"] || [state isEqualToString:@"true"] || [state isEqualToString:@"1"]) next = YES;
-        else if ([state isEqualToString:@"off"] || [state isEqualToString:@"false"] || [state isEqualToString:@"0"]) next = NO;
-        mm.musicAwareEnabled = next;
-        [[MenuBarController sharedController] updateStatusItem];
-    } else if ([host isEqualToString:@"settings"]) {
-        [NSApp activateIgnoringOtherApps:YES];
-        [[SettingsWindowController sharedController] showSettingsWindow:nil];
+        if (enabled) [cli executeCommand:@"haptics" arg1:enabled arg2:nil];
+        return;
+    }
+
+    NSString *arg1 = params[@"name"] ?: params[@"profile"] ?: params[@"level"] ?: params[@"val"] ?: params[@"enabled"] ?: params[@"state"] ?: params[@"tier"];
+    [cli executeCommand:host arg1:arg1 arg2:nil];
+    if ([host isEqualToString:@"volume"] && arg1) {
+        [[AudioEngine sharedEngine] playKeyWithCategory:ClackityKeyCategoryStandard isKeyUp:NO];
     }
 }
 
